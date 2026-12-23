@@ -112,8 +112,8 @@ See [third-party notices](THIRD_PARTY_NOTICES.en.md) and [original license texts
 ```text
 android/           Kotlin + Jetpack Compose + Room app, tests, and schemas
 tools/             Build scripts, shared PDF parser, and regression tests
-examples/          Original PDF sample, generator, and expected results
-docs/              Architecture, icon assets, and third-party licenses
+examples/          Sample PDF, generator, expected results, TXT template and examples
+docs/              Architecture, import formats, release notes, icon assets and licenses
 ```
 
 [Architecture and data design](docs/ARCHITECTURE.en.md) covers the technical choices. [Development acknowledgments](ACKNOWLEDGMENTS.en.md) lists the tools used during development.

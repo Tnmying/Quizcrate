@@ -10,7 +10,7 @@ $jdk = Join-Path $root "work\jdk-21.0.13+9"
 $javac = Join-Path $jdk "bin\javac.exe"
 $java = Join-Path $jdk "bin\java.exe"
 $lib = Join-Path $root "tools\pdf-probe\lib"
-$classes = Join-Path $root "work\04a\classes"
+$classes = Join-Path $root "work\examples\classes"
 
 if (-not (Test-Path $javac)) { throw "JDK not found: $javac" }
 if (-not (Test-Path (Join-Path $lib "pdfbox-2.0.27.jar"))) {
@@ -20,7 +20,7 @@ if (-not $FontPath) {
     # Stock Noto Serif SC maps some everyday characters to Kangxi-radical code points.
     # Derive a working copy with only those compatibility cmap entries removed; see
     # prepare-example-font.py and examples/README.md.
-    $prepared = Join-Path $root "work\04a\NotoSerifSC-nocompat.ttf"
+    $prepared = Join-Path $root "work\examples\NotoSerifSC-nocompat.ttf"
     if (-not (Test-Path $prepared)) {
         if (-not (Test-Path $SourceFont)) {
             throw "CJK source font not found: $SourceFont; pass -SourceFont or -FontPath"

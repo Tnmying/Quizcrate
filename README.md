@@ -110,8 +110,8 @@ powershell.exe -NoProfile -ExecutionPolicy Bypass -File tools/pdf-probe/run-test
 ```text
 android/           Kotlin + Jetpack Compose + Room 安卓工程、测试和 schema
 tools/            构建脚本、共享 PDF 解析器与回归测试
-examples/          自制 PDF、生成脚本和期望结果
-docs/              架构说明、图标素材与第三方许可
+examples/          自制 PDF、生成脚本、期望结果和 TXT 导入模板与示例
+docs/              架构、导入规范、版本说明、图标素材与第三方许可
 ```
 
 [架构说明](docs/ARCHITECTURE.md)记录了技术选型和数据设计。[开发与致谢](ACKNOWLEDGMENTS.md)列出了开发中用到的工具。

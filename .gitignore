@@ -2,6 +2,13 @@
 local-inputs/
 work/
 outputs/
+/assets/mascot/references/
+
+# Local handoff notes, device reports and private design references
+/docs/archive/
+/docs/reports/
+/docs/design/ui-redesign-plan.md
+/docs/design/*-research-*.md
 
 # Credentials and local machine paths
 .env
@@ -16,6 +23,7 @@ local.properties
 # Build dependencies and IDE state
 node_modules/
 .gradle/
+.kotlin/
 .idea/
 **/build/
 __pycache__/

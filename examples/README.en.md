@@ -67,7 +67,7 @@ Reparse the generated PDF rather than checking only its appearance:
 ```powershell
 powershell.exe -NoProfile -ExecutionPolicy Bypass -File tools/pdf-probe/run.ps1 `
   -InputFile examples/offlinequiz-example.pdf `
-  -OutDir work/04a/parse -RenderPages "1"
+  -OutDir work/examples/parse -RenderPages "1"
 ```
 
-Parsing and rendering outputs go to `work/`.
+The generator's compiled classes, derived font and the previews from this command are stored in `work/examples/`.

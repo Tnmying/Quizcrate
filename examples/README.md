@@ -62,7 +62,7 @@ powershell.exe -NoProfile -ExecutionPolicy Bypass -File examples/generate-exampl
 ```powershell
 powershell.exe -NoProfile -ExecutionPolicy Bypass -File tools/pdf-probe/run.ps1 `
   -InputFile examples/offlinequiz-example.pdf `
-  -OutDir work/04a/parse -RenderPages "1"
+  -OutDir work/examples/parse -RenderPages "1"
 ```
 
-解析和渲染结果输出到 `work/`。
+生成器的编译结果、派生字体和上面命令的解析预览都保存在 `work/examples/`。

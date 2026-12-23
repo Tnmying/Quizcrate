@@ -7,14 +7,14 @@ $ErrorActionPreference = "Stop"
 $scriptDir = $PSScriptRoot
 $root = (Resolve-Path (Join-Path $scriptDir "..\..")).Path
 $samplePath = if ([System.IO.Path]::IsPathRooted($Sample)) { $Sample } else { Join-Path $root $Sample }
-$prepareOut = Join-Path $root "work\phase-01-regression-bootstrap"
+$testBuild = Join-Path $scriptDir "build\tests"
 $runScript = Join-Path $scriptDir "run.ps1"
 
 # Prepare JDK, dependencies and probe classes without requiring a private sample.
 $runArgs = @(
     "-NoProfile", "-ExecutionPolicy", "Bypass",
     "-File", $runScript,
-    "-OutDir", $prepareOut,
+    "-OutDir", $testBuild,
     "-NoRender",
     "-PrepareOnly"
 )
@@ -38,8 +38,6 @@ $cp = (@(
     (Join-Path $lib "commons-logging-1.2.jar"),
     (Join-Path $scriptDir "build")
 ) -join ";")
-$testBuild = Join-Path $root "work\phase-01-regression-build"
-New-Item -ItemType Directory -Force -Path $testBuild | Out-Null
 $tests = @(Get-ChildItem -Path (Join-Path $scriptDir "tests") -Recurse -Filter "*.java" |
     ForEach-Object { $_.FullName })
 if ($tests.Count -eq 0) { throw "no regression tests found" }
