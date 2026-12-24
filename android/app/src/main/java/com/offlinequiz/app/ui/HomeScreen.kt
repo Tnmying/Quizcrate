@@ -10,6 +10,7 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.res.painterResource
 import com.offlinequiz.app.R
 import com.offlinequiz.app.model.PracticeSessionSummary
+import com.offlinequiz.app.model.PracticeSources
 import kotlinx.coroutines.CancellationException
 import android.net.Uri
 import androidx.activity.compose.BackHandler
@@ -130,7 +131,7 @@ fun HomeScreen(
                     Text("还没有本地题库", style = MaterialTheme.typography.headlineSmall)
                     Spacer(Modifier.height(10.dp))
                     Text(
-                        "导入文字型 PDF、TXT 或粘贴题目，在手机本地识别并保存。识别异常会保留为待校对项。",
+                        "选择试卷、表格或粘贴题目，在本机识别、校对并保存。",
                         style = MaterialTheme.typography.bodyMedium,
                         color = MaterialTheme.colorScheme.onSurfaceVariant
                     )
@@ -154,9 +155,9 @@ fun HomeScreen(
                                     Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(6.dp)) {
                                         Text("上次学到", color = MaterialTheme.colorScheme.primary, style = MaterialTheme.typography.labelLarge)
                                         Text(libraries.firstOrNull { it.library.id == session.libraryId }?.library?.name.orEmpty(), style = MaterialTheme.typography.titleLarge, fontWeight = FontWeight.Bold)
-                                        Text(session.progressLabel)
+                                        Text("${PracticeSources.label(session.source)} · ${session.progressLabel}")
                                         LinearProgressIndicator(
-                                            progress = { if (session.total > 0) session.currentIndex.toFloat() / session.total else 0f },
+                                            progress = { if (session.total > 0) session.answeredCount.toFloat() / session.total else 0f },
                                             modifier = Modifier.fillMaxWidth(),
                                             drawStopIndicator = {}
                                         )

@@ -3,7 +3,7 @@ package com.offlinequiz.app.backup
 import java.io.IOException
 
 const val BACKUP_FORMAT_NAME = "offlinequiz-backup"
-const val BACKUP_FORMAT_VERSION = 2
+const val BACKUP_FORMAT_VERSION = 4
 
 /** Machine-readable rejection reasons; the message is user-facing and never contains host paths. */
 enum class BackupError {
@@ -35,7 +35,7 @@ class BackupException(
 ) : IOException(message, cause)
 
 /**
- * Hard limits for both export and import. Tests use small values; production uses the defaults.
+ * Hard limits for both export and import. The phone service supplies ANDROID_BACKUP_LIMITS.
  * All values are maxima for one backup file; actual bytes are counted while streaming, never taken
  * from ZipEntry.size or from the manifest.
  */
@@ -50,8 +50,13 @@ data class BackupLimits(
     val maxQuestionsPerLibrary: Int = 50_000,
     val maxSessionsPerLibrary: Int = 50_000,
     val maxAnswersPerLibrary: Int = 500_000,
-    val maxPdfBytes: Long = 256L * 1024 * 1024
-)
+    val maxPdfBytes: Long = 256L * 1024 * 1024,
+    // A session line holds the snapshots of every question in that round.
+    val maxSessionLineBytes: Int = maxLineBytes
+) {
+    // source.txt is a separate ZIP entry, not a JSON string field.
+    val sourceTextBytes: Long get() = minOf(maxEntryBytes, com.offlinequiz.app.TextImportParser.MAX_BYTES.toLong())
+}
 
 /** An openable, re-readable PDF source supplied by the caller (file or in-memory bytes). */
 fun interface BackupPdfSource {

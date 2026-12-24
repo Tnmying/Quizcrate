@@ -10,10 +10,13 @@ import com.offlinequiz.app.OfflineQuizApplication
 import com.offlinequiz.app.data.LibraryRepository
 import com.offlinequiz.app.data.PracticeRepository
 import com.offlinequiz.app.data.PracticeStatsRepository
+import com.offlinequiz.app.data.RoundGuard
 import com.offlinequiz.app.data.RepositoryException
 import com.offlinequiz.app.data.StartPracticeOutcome
 import com.offlinequiz.app.model.LibraryRecord
 import com.offlinequiz.app.model.PracticeLibraryReport
+import com.offlinequiz.app.model.PracticePlan
+import com.offlinequiz.app.model.PracticeSources
 import com.offlinequiz.app.model.PracticeSessionSummary
 import com.offlinequiz.app.model.StoredQuestion
 import kotlinx.coroutines.CancellationException
@@ -56,8 +59,10 @@ class LibraryDetailViewModel(
     var loading by mutableStateOf(true)
         private set
 
-    var activePractice by mutableStateOf<PracticeSessionSummary?>(null)
+    var openRounds by mutableStateOf<List<PracticeSessionSummary>>(emptyList())
         private set
+    val activePractice: PracticeSessionSummary?
+        get() = openRounds.firstOrNull { it.source == PracticeSources.NORMAL }
 
     var practiceLoaded by mutableStateOf(false)
         private set
@@ -110,7 +115,6 @@ class LibraryDetailViewModel(
                 when (val result = action(id, actions)) {
                     is com.offlinequiz.app.data.MaintenanceOutcome.Done -> {
                         message = result.message
-                        activePractice = null
                         retryActivePractice()
                         stats = null
                         refreshStats(id)
@@ -164,7 +168,7 @@ class LibraryDetailViewModel(
         if (loadedId == null) return
         practiceLoadFailed = false
         practiceLoaded = false
-        activePractice = null
+        openRounds = emptyList()
         observeActivePractice()
     }
 
@@ -172,14 +176,14 @@ class LibraryDetailViewModel(
         val libraryId = loadedId ?: return
         activeJob?.cancel()
         activeJob = viewModelScope.launch {
-            practiceRepository.observeActiveSession(libraryId)
+            practiceRepository.observeOpenRounds(libraryId)
                 .catch {
-                    activePractice = null
+                    openRounds = emptyList()
                     practiceLoaded = false
                     practiceLoadFailed = true
                 }
-                .collect { summary ->
-                    activePractice = summary
+                .collect { rounds ->
+                    openRounds = rounds
                     practiceLoaded = true
                     practiceLoadFailed = false
                 }
@@ -195,30 +199,49 @@ class LibraryDetailViewModel(
      * known to exist, a plain call is refused; "start a new round" must pass [confirmedReplace].
      */
     fun startPractice(mode: String, confirmedReplace: Boolean = false) {
+        val existing = activePractice?.id
+        createRound(PracticeSources.NORMAL, if (confirmedReplace) existing else null) { libraryId, guard ->
+            practiceRepository.start(libraryId, mode, guard = guard)
+        }
+    }
+
+    fun startCustom(plan: PracticePlan, visibleIds: Set<String>, expectedId: String?) {
+        createRound(PracticeSources.CUSTOM, expectedId) { libraryId, guard ->
+            practiceRepository.startCustom(libraryId, plan, visibleIds, guard)
+        }
+    }
+
+    private fun createRound(
+        source: String, expectedId: String?,
+        action: suspend (String, RoundGuard) -> StartPracticeOutcome
+    ) {
         val libraryId = loadedId ?: return
         if (startingPractice || maintaining) return
         if (!practiceLoaded || practiceLoadFailed) {
             message = "正在确认现有练习状态，请稍候或重试"
             return
         }
-        if (activePractice != null && !confirmedReplace) {
+        if (openRounds.firstOrNull { it.source == source }?.id != expectedId) {
             message = "已有未完成练习，请使用“开始新一轮”确认"
             return
         }
         startingPractice = true
         viewModelScope.launch {
             try {
-                when (val outcome = practiceRepository.start(libraryId, mode)) {
+                when (val outcome = withContext(computeDispatcher) { action(libraryId, RoundGuard(expectedId)) }) {
                     is StartPracticeOutcome.Started -> {
                         startedPracticeId = outcome.sessionId
                     }
                     is StartPracticeOutcome.NoEligible -> {
-                        message = noEligibleMessage(outcome)
+                        message = if (source == PracticeSources.CUSTOM) "符合条件的题目已变化，请重新筛选"
+                            else noEligibleMessage(outcome)
                     }
                     is StartPracticeOutcome.Failed -> {
                         message = outcome.message
                     }
                 }
+            } catch (e: CancellationException) {
+                throw e
             } catch (_: Exception) {
                 message = "创建练习失败，未写入任何会话"
             } finally {

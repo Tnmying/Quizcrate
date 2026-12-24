@@ -5,12 +5,22 @@ import androidx.room.Room
 import androidx.test.core.app.ApplicationProvider
 import androidx.test.ext.junit.runners.AndroidJUnit4
 import com.offlinequiz.app.data.LibraryEntity
+import com.offlinequiz.app.data.BackupRows
 import com.offlinequiz.app.data.PracticeAnswerEntity
 import com.offlinequiz.app.data.PracticeJson
 import com.offlinequiz.app.data.PracticeSessionEntity
 import com.offlinequiz.app.data.QuizDatabase
 import com.offlinequiz.app.data.QuizJson
 import com.offlinequiz.app.data.RoomPracticeStore
+import com.offlinequiz.app.data.RoundTooLarge
+import com.offlinequiz.app.data.toModel
+import com.offlinequiz.app.data.PracticeRepository
+import com.offlinequiz.app.data.RoomLibraryStore
+import com.offlinequiz.app.data.AdvancePracticeOutcome
+import com.offlinequiz.app.data.SubmitPracticeOutcome
+import com.offlinequiz.app.model.QuizOption
+import com.offlinequiz.app.model.PracticeResultSummary
+import kotlinx.coroutines.flow.first
 import com.offlinequiz.app.model.PracticeAnswerKinds
 import com.offlinequiz.app.model.PracticeDraft
 import com.offlinequiz.app.model.PracticePhases
@@ -20,6 +30,10 @@ import com.offlinequiz.app.model.PracticeSources
 import com.offlinequiz.app.model.PracticeStatuses
 import com.offlinequiz.app.model.PracticeUserAnswer
 import com.offlinequiz.app.model.QuestionTypes
+import com.offlinequiz.app.model.PracticeStatsCalculator
+import com.offlinequiz.app.model.StoredQuestion
+import com.offlinequiz.app.model.toPracticeSnapshot
+import java.time.ZoneId
 import kotlinx.coroutines.runBlocking
 import org.junit.After
 import org.junit.Assert.assertEquals
@@ -32,7 +46,6 @@ import org.junit.runner.RunWith
 /**
  * Device-only SQL checks for 03B. The JVM tests use in-memory fakes and cannot prove the JOIN,
  * ORDER BY or the new `source` column; those are verified here on a real SQLite database.
- * Compiled but not executed in this environment (no device).
  */
 @RunWith(AndroidJUnit4::class)
 class PracticeStatsDatabaseTest {
@@ -135,6 +148,195 @@ class PracticeStatsDatabaseTest {
         assertEquals(PracticeResults.SKIPPED, snapshot.history.first().answer.result)
         assertEquals(1, store.libraryStatsSnapshot("lib-b").rounds.normalCompleted)
         assertTrue(store.libraryStatsSnapshot("lib-b").history.isEmpty())
+    }
+
+    @Test
+    fun independentRoundsRejectStaleConfirmationsWithoutReplacingOtherDrafts() = runBlocking {
+        insertLibrary("lib-a")
+        val dao = database.practiceDao()
+        val sources = listOf(PracticeSources.NORMAL, PracticeSources.WRONGBOOK, PracticeSources.CUSTOM, PracticeSources.RETRY)
+        sources.forEachIndexed { i, source ->
+            val row = session("slot-$i", "lib-a", PracticeStatuses.ACTIVE, source).copy(
+                draftJson = PracticeJson.encodeDraft(PracticeDraft(listOf("B"), uncertain = true)),
+                updatedAt = 100L + i
+            )
+            assertTrue(dao.createIfUnchanged(row, null))
+            assertEquals(false, dao.createIfUnchanged(row.copy(id = "unexpected-$i"), null))
+        }
+        assertEquals(sources.reversed(), store.observeOpenRounds("lib-a").first().map { it.source })
+        assertEquals("slot-3", store.activeSession("lib-a")!!.id)
+        val newRound = session("new", "lib-a", PracticeStatuses.ACTIVE, PracticeSources.WRONGBOOK)
+        assertEquals(false, dao.createIfUnchanged(newRound, "slot-0"))
+        assertTrue(dao.createIfUnchanged(newRound, "slot-1"))
+        assertEquals(false, dao.createIfUnchanged(newRound.copy(id = "late"), "slot-1"))
+        assertEquals(PracticeStatuses.SUPERSEDED, dao.session("slot-1")!!.status)
+        for (slot in listOf(0, 2, 3)) {
+            val kept = store.session("slot-$slot")!!
+            assertEquals(PracticeStatuses.ACTIVE, kept.status)
+            assertTrue(kept.draft.uncertain)
+            assertEquals(listOf("B"), kept.draft.selectedKeys)
+        }
+        assertEquals(4, dao.openRounds("lib-a").size)
+    }
+
+    @Test
+    fun oversizedRoundIsRejectedBeforeItCanReplaceADraft() = runBlocking {
+        insertLibrary("lib-a")
+        val original = session("kept", "lib-a", PracticeStatuses.ACTIVE, PracticeSources.CUSTOM)
+            .toModel().copy(draft = PracticeDraft(listOf("A"), uncertain = true))
+        store.createSession(original)
+        val large = original.copy(id = "oversized", questions = listOf(question().copy(stem = "题".repeat(650_000))))
+        val failure = runCatching { store.createIfUnchanged(large, original.id) }.exceptionOrNull()
+        assertTrue(failure is RoundTooLarge)
+        assertEquals(original, RoomPracticeStore(database.practiceDao()).session(original.id))
+        assertEquals(null, database.practiceDao().session(large.id))
+    }
+
+    @Test
+    fun streamedReportAgreesWithFullHistoryAcrossWindowsVersionsAndFilters() = runBlocking {
+        insertLibrary("lib-a")
+        val options = listOf(QuizOption("A", "甲"), QuizOption("B", "乙"))
+        val bank = List(6) { i ->
+            val stem = "第$i 题 " + "测试内容".repeat(15)
+            StoredQuestion(
+                id = "q-$i", libraryId = "lib-a", position = i, type = QuestionTypes.SINGLE_CHOICE,
+                originalNumber = "$i", numberValue = i, sectionTitle = null, stem = stem,
+                stemWithAnswer = stem, originalSentence = null, referenceAnswer = null, optionRawText = null,
+                options = options, answers = listOf("A"), acceptableAnswers = emptyList(), sourcePages = emptyList(),
+                sourceLines = emptyList(), blanks = emptyList(), learningBlankCount = 0, originalReviewReasons = emptyList(),
+                originalNeedsReview = false, originalStem = stem, originalOptions = options, originalAnswers = listOf("A"),
+                originalBlanks = emptyList(), confirmed = true, confirmedAt = 1L, editedAt = null
+            )
+        }
+        val questions = bank.map { it.toPracticeSnapshot() }
+        val earlier = questions.mapIndexed { i, q -> if (i == 3) q.copy(answers = listOf("B")) else q }
+        val original = session("base", "lib-a", PracticeStatuses.COMPLETED).copy(
+            currentIndex = bank.size, phase = PracticePhases.COMPLETED, questionOrderJson = QuizJson.encodeStrings(bank.map { it.id }),
+            questionsJson = PracticeJson.encodeQuestions(questions)
+        )
+        val revised = original.copy(questionsJson = PracticeJson.encodeQuestions(earlier))
+        val snapshots = questions.map { PracticeJson.encodeQuestions(listOf(it)) }
+        val old = PracticeJson.encodeQuestions(listOf(earlier[3]))
+        val sessions = List(1000) { d ->
+            val time = d * 86_400_000L + 1000
+            (if (d < 500) revised else original).copy(id = "s-$d", completedAt = time, updatedAt = time)
+        }
+        val answers = sessions.flatMapIndexed { d, round ->
+            questions.mapIndexed { i, q ->
+                val (kind, result) = when {
+                    i == 2 -> PracticeAnswerKinds.SKIPPED to PracticeResults.SKIPPED
+                    i == 4 -> PracticeAnswerKinds.PEEKED to PracticeResults.FORGOTTEN
+                    (i == 1 && d % 5 == 0) || (i == 3 && d < 500) -> PracticeAnswerKinds.AUTOMATIC to PracticeResults.INCORRECT
+                    else -> PracticeAnswerKinds.AUTOMATIC to PracticeResults.CORRECT
+                }
+                val selected = when {
+                    kind != PracticeAnswerKinds.AUTOMATIC -> emptyList()
+                    i == 1 && result == PracticeResults.INCORRECT -> listOf("B")
+                    else -> listOf("A")
+                }
+                val user = PracticeUserAnswer(selectedKeys = selected, uncertain = i == 0 && d == 999)
+                answer("a-$d-$i", round.id, round.updatedAt, result, q.questionId, i).copy(
+                    kind = kind, userAnswerJson = PracticeJson.encodeUserAnswer(user),
+                    referenceSnapshotJson = if (d < 500 && i == 3) old else snapshots[i]
+                )
+            }
+        }
+        database.backupDao().insertAll(BackupRows(emptyList(), emptyList(), sessions.reversed(), answers.reversed()))
+        val zone = ZoneId.of("UTC")
+        val start = android.os.SystemClock.elapsedRealtime()
+        val streamed = store.report("lib-a", bank, zone, 1000)
+        val read = android.os.SystemClock.elapsedRealtime()
+        val all = store.libraryStatsSnapshot("lib-a")
+        val expected = PracticeStatsCalculator.report(bank, all.history, all.rounds, zone, 1000).copy(lastRoundId = all.lastRoundId)
+        val end = android.os.SystemClock.elapsedRealtime()
+        android.util.Log.i("QuizPracticeTest", "6000 answers, cursor=${read-start}ms full=${end-read}ms")
+        assertEquals(expected, streamed)
+        assertEquals(5000, streamed.overview.practiceCount)
+        assertEquals(1000, streamed.overview.skipped)
+        assertEquals(1000, streamed.overview.rounds.normalCompleted)
+        assertEquals("s-999", streamed.lastRoundId)
+        assertTrue(streamed.questions[0].review!!.uncertain)
+        assertTrue(streamed.questions[3].contentChanged)
+        assertEquals(500, streamed.questions[3].currentAttempts)
+        val subset = bank.filterIndexed { i, _ -> i % 2 == 0 }
+        assertEquals(PracticeStatsCalculator.report(subset, all.history, all.rounds, zone, 1000)
+            .copy(lastRoundId = all.lastRoundId), store.report("lib-a", subset, zone, 1000))
+    }
+
+    @Test
+    fun multiMegabyteRoundSurvivesColdReadAnswerAndBackupWithoutSplittingUnicode() = runBlocking {
+        insertLibrary("lib-a")
+        val first = question().copy(type = QuestionTypes.SINGLE_CHOICE, answers = listOf("A"),
+            options = listOf(QuizOption("A", "甲"), QuizOption("B", "乙")), optionOrder = listOf("B", "A"))
+        val bank = List(4000) { i ->
+            first.copy(position = i, questionId = "q-$i", stem = "第$i 题" + "汉字📝标点，𠮷".repeat(16))
+        }
+        val round = session("big", "lib-a", PracticeStatuses.ACTIVE).toModel().copy(questions = bank)
+        assertTrue(store.createIfUnchanged(round, null))
+        val dao = database.practiceDao()
+        assertTrue(dao.sessionRow("big")!!.questionsJson.isEmpty())
+        assertEquals(4000, store.activeSession("lib-a")!!.total)
+        val repo = PracticeRepository(RoomLibraryStore(database.libraryDao()), store)
+        val state = repo.loadState("big")!!
+        assertEquals(bank, state.session.questions)
+        val sent = repo.submitAutomatic("big", 0, PracticeUserAnswer(listOf("A"))) as SubmitPracticeOutcome.Recorded
+        val marked = repo.afterSubmission(state, sent.answer)!!
+        val next = (repo.advance("big", 0, marked) as AdvancePracticeOutcome.Advanced).state
+        assertEquals(1, next.session.currentIndex)
+        assertEquals(next.session, RoomPracticeStore(dao).session("big"))
+        val saved = database.backupDao().readAll().sessions.single()
+        assertTrue(saved.questionsJson.toByteArray().size > 2 * 1024 * 1024)
+        assertEquals(next.session, saved.toModel())
+    }
+
+    @Test
+    fun longRoundReusesSnapshotsAndAgreesWithFullReadAfterEveryTransition() = runBlocking {
+        insertLibrary("lib-a")
+        val dao = database.practiceDao()
+        val first = question().copy(type = QuestionTypes.SINGLE_CHOICE, answers = listOf("A"),
+            options = listOf(QuizOption("A", "甲"), QuizOption("B", "乙")), optionOrder = listOf("B", "A"))
+        val bank = List(600) { first.copy(position = it, questionId = "q-$it", stem = "题$it") }
+        val original = session("s", "lib-a", PracticeStatuses.ACTIVE, PracticeSources.CUSTOM).toModel().copy(questions = bank)
+        store.createSession(original)
+        val repo = PracticeRepository(RoomLibraryStore(database.libraryDao()), store)
+        var state = repo.loadState("s")!!
+        val initial = state.session.questions
+        val encoded = dao.session("s")!!.questionsJson
+        repeat(12) { i ->
+            val submitted = when (i % 3) {
+                0 -> repo.submitAutomatic("s", i, PracticeUserAnswer(listOf("A"), uncertain = true))
+                1 -> repo.submitAutomatic("s", i, PracticeUserAnswer(listOf("B")))
+                else -> repo.skip("s", i, PracticeUserAnswer())
+            } as SubmitPracticeOutcome.Recorded
+            val after = repo.afterSubmission(state, submitted.answer)!!
+            assertTrue(after.session.questions === initial)
+            assertEquals(PracticeResultSummary.fromAnswers(600, store.answers("s")), after.summary)
+            state = (repo.advance("s", i, after) as AdvancePracticeOutcome.Advanced).state
+            assertEquals(i + 1, state.session.currentIndex)
+            assertEquals(after.answers, state.answers)
+            assertTrue(state.session.questions === initial)
+        }
+        assertEquals(encoded, dao.session("s")!!.questionsJson)
+        assertEquals(state.session, RoomPracticeStore(dao).session("s"))
+        assertEquals(4, state.summary.skipped)
+        assertEquals(4, state.summary.automaticIncorrect)
+        assertEquals(4, state.answers.count { it.userAnswer.uncertain })
+    }
+
+    @Test
+    fun latestReviewableResultDoesNotGetReplacedByItsOwnRetryOrSingleQuestion() = runBlocking {
+        insertLibrary("lib-a")
+        val dao = database.practiceDao()
+        val sources = listOf(PracticeSources.NORMAL, PracticeSources.WRONGBOOK, PracticeSources.CUSTOM,
+            PracticeSources.RETRY, PracticeSources.SINGLE_REVIEW)
+        for ((index, source) in sources.withIndex()) {
+            dao.insertSession(session("s$index", "lib-a", PracticeStatuses.COMPLETED, source)
+                .copy(completedAt = index + 1L, currentIndex = 1, phase = PracticePhases.COMPLETED))
+            assertEquals("s${index.coerceAtMost(2)}", store.libraryStatsSnapshot("lib-a").lastRoundId)
+        }
+        assertEquals(1, dao.completedRoundCounts("lib-a").normalCompleted)
+        assertEquals(1, dao.completedRoundCounts("lib-a").wrongbookCompleted)
+        assertEquals(null, dao.lastRoundId("other"))
     }
 
     private suspend fun insertLibrary(id: String) {

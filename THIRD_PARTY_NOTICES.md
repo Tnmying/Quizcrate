@@ -2,7 +2,7 @@
 
 **简体中文** | [English](THIRD_PARTY_NOTICES.en.md)
 
-核对日期：2026-11-04，应用版本 29 / `0.1.0`。
+原始清单核对日期为 2026-11-04。2026-12-23 补充了 `main` 分支的离线 OCR 依赖。
 
 本文记录项目使用的源码依赖、构建工具、示例和资源来源；各组件继续遵循原许可证。题匣项目原创代码与随附文档采用根目录 [MIT 许可证](LICENSE)；第三方代码、字体及资源继续遵循各自原许可证。
 
@@ -13,10 +13,12 @@
 | AndroidX Activity、Compose、Lifecycle、Room、Core 等 | 直接版本见 `android/app/build.gradle.kts`，传递版本见下方元数据清单 | Apache-2.0；[AndroidX 原文](https://raw.githubusercontent.com/androidx/androidx/androidx-main/LICENSE.txt) |
 | Kotlin 标准库、kotlinx.coroutines | Kotlin 2.2.21；协程 1.10.2 | Apache-2.0；[协程原文](https://raw.githubusercontent.com/Kotlin/kotlinx.coroutines/1.10.2/LICENSE.txt) |
 | PdfBox-Android | `com.tom-roush:pdfbox-android:2.0.27.0`，手机 PDF 解析 | 缓存中该版本 Maven POM 声明 Apache-2.0；[上游项目](https://github.com/TomRoush/PdfBox-Android)。内部字体、CMap 等资源还需保留各自声明 |
+| PaddleOCR PP-OCRv6 | tiny 检测模型、small 识别模型，构建时提取字表 | Apache-2.0。上游[检测模型](https://huggingface.co/PaddlePaddle/PP-OCRv6_tiny_det_onnx)、[识别模型](https://huggingface.co/PaddlePaddle/PP-OCRv6_small_rec_onnx)。归档源见[官方 Android 说明](https://www.paddleocr.ai/main/version3.x/inference_deployment/cross_platform/android_deployment.html) |
+| ONNX Runtime | `com.microsoft.onnxruntime:onnxruntime-android:1.23.2`，本机推理 | [MIT 许可](android/app/src/main/assets/third_party/ONNX-Runtime-1.23.2-LICENSE) 与[第三方声明](android/app/src/main/assets/third_party/ONNX-Runtime-1.23.2-ThirdPartyNotices.txt)随包附带 |
 | Bouncy Castle | `bcprov-jdk15to18`、`bcpkix-jdk15to18`、`bcutil-jdk15to18` 1.72，PDFBox 传递依赖 | [该版本许可原文](docs/licenses/Bouncy-Castle-1.72-LICENSE.html)，上游版权及宽松许可声明 |
 | Guava listenablefuture | 1.0，AndroidX 传递依赖 | [Guava Apache-2.0 原文](https://github.com/google/guava/blob/v26.0/LICENSE)，该组件缓存 POM 未直接列出许可，保留为上游核对项 |
 
-运行依赖报告通过 `:app:dependencies --configuration debugRuntimeClasspath --offline` 生成。图中 111 个去重坐标（包含 BOM/约束引用，不能等同于 111 个 APK 内二进制）及缓存 POM 原始许可字段见 [runtime-license-metadata.tsv](docs/licenses/runtime-license-metadata.tsv)。4 个坐标的 POM 未直接列出许可，已在上表说明；不能把 POM 缺字段解释成没有许可。
+运行依赖报告通过 `:app:dependencies --configuration debugRuntimeClasspath --offline` 生成。[依赖元数据](docs/licenses/runtime-license-metadata.tsv)列出 112 个去重坐标和缓存 POM 的原始许可字段，包含 BOM 和约束引用。4 个坐标的 POM 未直接列出许可，已在上表说明。
 
 通用 Apache 2.0 原文保存在 [Apache-2.0.txt](docs/licenses/Apache-2.0.txt)。具体版权和 NOTICE 仍应按实际组件保留，不能只用这份通用文本代替全部声明。
 

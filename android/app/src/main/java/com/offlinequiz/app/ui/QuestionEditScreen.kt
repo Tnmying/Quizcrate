@@ -46,6 +46,7 @@ import com.offlinequiz.app.model.QuestionTypes
 import com.offlinequiz.app.model.StoredQuestion
 import com.offlinequiz.app.model.QuestionReview
 import com.offlinequiz.app.viewmodel.QuestionEditViewModel
+import com.offlinequiz.app.model.QuestionEditor
 import java.io.File
 
 @OptIn(ExperimentalMaterial3Api::class)
@@ -154,10 +155,11 @@ fun QuestionEditScreen(
                         )
                     }
                 }
-                HeaderCard(question = question, libraryName = viewModel.library?.name, textSource = viewModel.library?.sourceText != null, onViewPdf = {
-                    if (viewModel.library?.sourceText != null) {
-                        showText = true
-                    } else if (pdfFile == null) {
+                HeaderCard(question = question, libraryName = viewModel.library?.name,
+                    textSource = viewModel.library?.sourceText != null,
+                    hasPdf = (viewModel.library?.sourcePageCount ?: 0) > 0,
+                    onViewText = { showText = true }, onViewPdf = {
+                    if (pdfFile == null) {
                         Toast.makeText(context, "原 PDF 私有副本不可用", Toast.LENGTH_SHORT).show()
                     } else {
                         showPdf = true
@@ -179,20 +181,25 @@ fun QuestionEditScreen(
                 }
 
                 OriginalEvidenceCard(question)
-                EditorForm(question, viewModel)
+                EditorForm(question, viewModel.editor)
             }
         }
     }
 
     if (showPdf && pdfFile != null) {
+        val marks = remember(question?.sourceLines) {
+            question?.sourceLines.orEmpty().mapNotNull { ref -> ref.area?.let { ref.page to it } }.toMap()
+        }
         PdfPageDialog(
             file = pdfFile,
             pages = question?.sourcePages.orEmpty(),
+            marks = marks,
+            initialPage = marks.keys.firstOrNull(),
             onDismiss = { showPdf = false }
         )
     }
     if (showText) viewModel.library?.sourceText?.let { text ->
-        SourceTextDialog(text, question?.sourceLines?.map { it.line }?.toSet().orEmpty()) { showText = false }
+        SourceTextDialog(text, question?.sourceLines?.filter { it.page == 0 }?.map { it.line }?.toSet().orEmpty()) { showText = false }
     }
 
     if (confirmDiscard) {
@@ -214,7 +221,8 @@ fun QuestionEditScreen(
 }
 
 @Composable
-private fun HeaderCard(question: StoredQuestion, libraryName: String?, textSource: Boolean, onViewPdf: () -> Unit) {
+private fun HeaderCard(question: StoredQuestion, libraryName: String?, textSource: Boolean, hasPdf: Boolean,
+                       onViewText: () -> Unit, onViewPdf: () -> Unit) {
     GlassPanel {
         Column(Modifier.padding(14.dp)) {
             Text(
@@ -223,7 +231,7 @@ private fun HeaderCard(question: StoredQuestion, libraryName: String?, textSourc
                 fontWeight = FontWeight.Bold
             )
             Text(
-                (if (textSource) "来源行：${question.sourceLines.firstOrNull()?.line ?: "—"}～${question.sourceLines.lastOrNull()?.line ?: "—"}"
+                (if (textSource && !hasPdf) "来源行：${question.sourceLines.map { it.line }.distinct().joinToString("、", limit = 4)}"
                 else "来源页：${question.sourcePages.joinToString("、").ifEmpty { "—" }}") +
                     (libraryName?.let { " · 题库：$it" } ?: ""),
                 style = MaterialTheme.typography.bodySmall,
@@ -231,7 +239,9 @@ private fun HeaderCard(question: StoredQuestion, libraryName: String?, textSourc
             )
             Spacer(Modifier.height(8.dp))
             Row(verticalAlignment = Alignment.CenterVertically) {
-                Button(onClick = onViewPdf) { Text(if (textSource) "查看原文" else "查看原页") }
+                if (hasPdf || !textSource) Button(onClick = onViewPdf) { Text("查看原页") }
+                if (textSource && hasPdf) TextButton(onClick = onViewText) { Text("补充答案") }
+                else if (textSource) Button(onClick = onViewText) { Text("查看原文") }
                 Spacer(Modifier.weight(1f))
                 if (QuestionReview.needsAttention(question)) {
                     Text(
@@ -319,22 +329,29 @@ private fun OriginalEvidenceCard(question: StoredQuestion) {
 }
 
 @Composable
-private fun EditorForm(question: StoredQuestion, viewModel: QuestionEditViewModel) {
-    var showTypePicker by remember(question.id) { mutableStateOf(false) }
-    if (showTypePicker) Dialog(onDismissRequest = { showTypePicker = false }) {
-        GlassPanel {
-            Column(Modifier.padding(18.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                Text("调整本题题型", style = MaterialTheme.typography.titleMedium)
-                listOf(QuestionTypes.SINGLE_CHOICE, QuestionTypes.MULTIPLE_CHOICE, QuestionTypes.TRUE_FALSE,
-                    QuestionTypes.FILL_BLANK, QuestionTypes.SHORT_ANSWER).forEach { type ->
-                    TextButton(enabled = !viewModel.saving, onClick = { viewModel.updateType(type); showTypePicker = false }, modifier = Modifier.fillMaxWidth()) {
-                        Text((if (question.type == type) "✓ " else "") + QuestionTypes.label(type),
-                            color = if (question.type == type) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurface)
+internal fun QuestionTypeDialog(current: String, editor: QuestionEditor, dismiss: () -> Unit) {
+    Dialog(onDismissRequest = dismiss) {
+        GlassDialogPanel {
+            Column(Modifier.padding(16.dp).verticalScroll(rememberScrollState())) {
+                Text("选择题型", style = MaterialTheme.typography.titleMedium)
+                QuestionTypes.editable.forEach { type ->
+                    TextButton(enabled = !editor.saving, modifier = Modifier.fillMaxWidth(), onClick = {
+                        editor.updateType(type)
+                        dismiss()
+                    }) {
+                        Text((if (current == type) "✓ " else "") + QuestionTypes.label(type),
+                            color = if (current == type) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurface)
                     }
                 }
             }
         }
     }
+}
+
+@Composable
+private fun EditorForm(question: StoredQuestion, viewModel: QuestionEditor) {
+    var showTypePicker by remember(question.id) { mutableStateOf(false) }
+    if (showTypePicker) QuestionTypeDialog(question.type, viewModel) { showTypePicker = false }
     GlassPanel {
         Column(
             modifier = Modifier.padding(14.dp),
@@ -379,7 +396,7 @@ private fun EditorForm(question: StoredQuestion, viewModel: QuestionEditViewMode
 }
 
 @Composable
-private fun ChoiceEditor(question: StoredQuestion, viewModel: QuestionEditViewModel) {
+internal fun ChoiceEditor(question: StoredQuestion, viewModel: QuestionEditor) {
     val enabled = !viewModel.saving
     Text("选项", style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.Bold)
     question.options.forEachIndexed { index, option ->
@@ -436,7 +453,7 @@ private fun ChoiceEditor(question: StoredQuestion, viewModel: QuestionEditViewMo
 }
 
 @Composable
-private fun TrueFalseEditor(question: StoredQuestion, viewModel: QuestionEditViewModel) {
+internal fun TrueFalseEditor(question: StoredQuestion, viewModel: QuestionEditor) {
     val enabled = !viewModel.saving
     val answer = question.answers.firstOrNull()?.trim().orEmpty()
     Text("判断答案", style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.Bold)
@@ -464,7 +481,7 @@ private fun TrueFalseEditor(question: StoredQuestion, viewModel: QuestionEditVie
 }
 
 @Composable
-private fun FillBlankEditor(question: StoredQuestion, viewModel: QuestionEditViewModel) {
+internal fun FillBlankEditor(question: StoredQuestion, viewModel: QuestionEditor) {
     val enabled = !viewModel.saving
     val crossLine = question.blanks.count { it.crossLine }
     Text(

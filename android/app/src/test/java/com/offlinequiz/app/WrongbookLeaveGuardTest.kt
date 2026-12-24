@@ -7,6 +7,7 @@ import com.offlinequiz.app.model.PracticeAnswerKinds
 import com.offlinequiz.app.model.PracticeModes
 import com.offlinequiz.app.model.PracticeResults
 import com.offlinequiz.app.model.PracticeSessionRecord
+import com.offlinequiz.app.model.PracticeSources
 import com.offlinequiz.app.model.PracticeSessionSummary
 import com.offlinequiz.app.model.StoredQuestion
 import com.offlinequiz.app.model.toPracticeSnapshot
@@ -51,7 +52,7 @@ class WrongbookLeaveGuardTest {
         }
 
         fun addExistingSession(question: StoredQuestion) {
-            base.addSession(practiceSession("existing", listOf(question), libraryId = libraryId))
+            base.addSession(practiceSession("existing", listOf(question), libraryId = libraryId, source = PracticeSources.WRONGBOOK))
             base.addAnswer(
                 practiceAnswer(
                     "wrong",
@@ -99,9 +100,9 @@ class WrongbookLeaveGuardTest {
         val (fixture, _) = fixtureWithExisting()
         val writeGate = CompletableDeferred<Unit>()
         val store = object : PracticeStore by fixture.base {
-            override suspend fun createSession(session: PracticeSessionRecord) {
+            override suspend fun createIfUnchanged(session: PracticeSessionRecord, expectedId: String?): Boolean {
                 writeGate.await()
-                fixture.base.createSession(session)
+                return fixture.base.createIfUnchanged(session, expectedId)
             }
         }
         val viewModel = fixture.viewModel(UnconfinedTestDispatcher(testScheduler), store)
@@ -131,7 +132,7 @@ class WrongbookLeaveGuardTest {
     fun leaveIsAllowedAfterACommitFailureAndNoSessionIsCreated() = statsViewModelTest {
         val (fixture, _) = fixtureWithExisting()
         val store = object : PracticeStore by fixture.base {
-            override suspend fun createSession(session: PracticeSessionRecord) {
+            override suspend fun createIfUnchanged(session: PracticeSessionRecord, expectedId: String?): Boolean {
                 throw IOException("write failed")
             }
         }
@@ -153,7 +154,7 @@ class WrongbookLeaveGuardTest {
         val (fixture, _) = fixtureWithExisting()
         val gate = CompletableDeferred<Unit>()
         val store = object : PracticeStore by fixture.base {
-            override suspend fun activeSession(libraryId: String): PracticeSessionSummary? {
+            override suspend fun activeForSource(libraryId: String, source: String): PracticeSessionSummary? {
                 // Non-cancellable read: even if it returns late, the invalidated token must win.
                 withContext(NonCancellable) { gate.await() }
                 return null

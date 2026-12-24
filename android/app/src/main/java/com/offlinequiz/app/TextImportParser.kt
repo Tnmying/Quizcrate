@@ -4,8 +4,7 @@ import java.io.InputStream
 import java.nio.ByteBuffer
 import java.nio.charset.CodingErrorAction
 import java.nio.charset.Charset
-import pdfprobe.Model
-import pdfprobe.QuestionParser
+import com.offlinequiz.app.importing.QuestionDocument
 
 /** Text input uses logical lines (page 0), without manufacturing PDF geometry. */
 object TextImportParser {
@@ -21,14 +20,19 @@ object TextImportParser {
             encoding == "GB18030" -> Charset.forName("GB18030") to 0
             else -> Charsets.UTF_8 to 0
         }
-        val text = try {
-            charset.newDecoder().onMalformedInput(CodingErrorAction.REPORT)
+        fun decodeStrictly(value: Charset): String? = try {
+            value.newDecoder().onMalformedInput(CodingErrorAction.REPORT)
                 .onUnmappableCharacter(CodingErrorAction.REPORT)
                 .decode(ByteBuffer.wrap(bytes, offset, bytes.size - offset)).toString()
         } catch (_: java.nio.charset.CharacterCodingException) {
-            throw IllegalArgumentException("文字编码无法读取，请切换 GB18030 编码后重新选择文件")
+            null
         }
-        require(!text.contains('\u0000')) { "文件包含非文字内容，请选择 TXT 或 PDF" }
+        val text = decodeStrictly(charset) ?: if (offset == 0 && encoding.startsWith("自动")) {
+            // Older Windows spreadsheets often export Chinese CSV as GBK without a BOM.
+            decodeStrictly(Charset.forName("GB18030"))?.takeIf { value -> value.any { it in '\u3400'..'\u9fff' } }
+        } else null
+        requireNotNull(text) { "无法读取文字编码，请另存为 UTF-8 后重新选择" }
+        require(text.none { it < ' ' && it !in "\n\r\t\u000c" }) { "文件包含非文字内容，请检查文件格式" }
         return validate(text)
     }
 
@@ -40,22 +44,8 @@ object TextImportParser {
         return text
     }
 
-    fun parse(text: String, fileName: String = "粘贴文本.txt", defaultType: String = "unknown"): ImportedPdf {
-        validate(text)
-        val geometry = Model.Geometry()
-        text.split(Regex("\r\n|\n|\r")).forEachIndexed { index, value ->
-            geometry.lines.add(Model.Line().apply {
-                page = 0
-                lineNo = index + 1
-                globalIndex = index
-                this.text = value
-            })
-        }
-        val result = QuestionParser.parse(geometry, defaultType)
-        result.questions.forEach { it.sourcePages.clear() }
-        require(result.questions.isNotEmpty()) { "未找到题目，请检查题号（如 1.、1、或（1）），并选择题型" }
-        return ImportedPdf(fileName, 0, text.length, 0, 0, result, text)
-    }
+    fun parse(text: String, fileName: String = "粘贴文本.txt", defaultType: String = "unknown"): ImportedPdf =
+        QuestionDocument.fromText(text, fileName).parse(defaultType)
 
     private fun InputStream.readBytesLimited(): ByteArray {
         val output = java.io.ByteArrayOutputStream()

@@ -213,6 +213,11 @@ internal fun GlassPanel(
 }
 
 @Composable
+internal fun GlassDialogPanel(content: @Composable BoxScope.() -> Unit) {
+    GlassPanel(Modifier.clip(RoundedCornerShape(GlassCardRadius)).glassBackdrop(), content = content)
+}
+
+@Composable
 internal fun glassFieldColors(): TextFieldColors {
     val fill = if (LocalDarkTheme.current) MaterialTheme.colorScheme.surfaceContainerHighest else Color.White
     return OutlinedTextFieldDefaults.colors(

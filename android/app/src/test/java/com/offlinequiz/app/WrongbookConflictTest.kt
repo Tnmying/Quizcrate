@@ -49,7 +49,7 @@ class WrongbookConflictTest {
         }
 
         fun addExistingSession(question: StoredQuestion) {
-            base.addSession(practiceSession("existing", listOf(question), libraryId = libraryId))
+            base.addSession(practiceSession("existing", listOf(question), libraryId = libraryId, source = PracticeSources.WRONGBOOK))
             base.addAnswer(
                 practiceAnswer(
                     "wrong",
@@ -115,10 +115,10 @@ class WrongbookConflictTest {
         fixture.addExistingSession(question)
         val gate = CompletableDeferred<Unit>()
         val delayed = object : PracticeStore by fixture.base {
-            override fun observeActiveSession(libraryId: String): Flow<PracticeSessionSummary?> =
+            override fun observeOpenRounds(libraryId: String): Flow<List<PracticeSessionSummary>> =
                 flow {
                     gate.await()
-                    emit(fixture.base.activeFlow.value)
+                    emit(listOfNotNull(fixture.base.activeFlow.value))
                 }
         }
         val viewModel = fixture.viewModel(UnconfinedTestDispatcher(testScheduler), delayed)
@@ -152,13 +152,13 @@ class WrongbookConflictTest {
         fixture.addHistoricalAnswer(question)
         var failures = 1
         val failing = object : PracticeStore by fixture.base {
-            override fun observeActiveSession(libraryId: String): Flow<PracticeSessionSummary?> =
+            override fun observeOpenRounds(libraryId: String): Flow<List<PracticeSessionSummary>> =
                 flow {
                     if (failures > 0) {
                         failures -= 1
                         throw IOException("active lookup failed")
                     }
-                    emit(fixture.base.activeFlow.value)
+                    emit(listOfNotNull(fixture.base.activeFlow.value))
                 }
         }
         val viewModel = fixture.viewModel(UnconfinedTestDispatcher(testScheduler), failing)
@@ -289,7 +289,7 @@ class WrongbookConflictTest {
         assertEquals("existing", viewModel.activePractice?.id)
 
         // Another session became active while the dialog was open.
-        fixture.base.addSession(practiceSession("other", listOf(question), libraryId = fixture.libraryId))
+        fixture.base.addSession(practiceSession("other", listOf(question), libraryId = fixture.libraryId, source = PracticeSources.WRONGBOOK))
         advanceUntilIdle()
         assertEquals("other", viewModel.activePractice?.id)
         val before = fixture.base.sessions.size

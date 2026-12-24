@@ -1,5 +1,8 @@
 package com.offlinequiz.app.backup
 
+import com.offlinequiz.app.model.PracticeModes
+import com.offlinequiz.app.model.PracticeSources
+
 import kotlinx.coroutines.currentCoroutineContext
 import kotlinx.coroutines.ensureActive
 import java.io.BufferedOutputStream
@@ -102,11 +105,21 @@ class BackupWriter(private val limits: BackupLimits = BackupLimits()) {
                 }
             }
         }
+        val extended = headers.any { header ->
+            if (header.sessionCount == 0) return@any false
+            val rounds = source.sessions(header.record.id)
+            BackupValidator.activeSessionCount(rounds) > 1 || rounds.any { round ->
+                round.source == PracticeSources.CUSTOM || round.source == PracticeSources.RETRY ||
+                    round.mode == PracticeModes.SMART || round.draft.uncertain ||
+                    round.questions.any { it.optionOrder.isNotEmpty() }
+            } || source.answers(header.record.id).any { it.answer.userAnswer.uncertain }
+        }
         val manifest = BackupManifest(
             createdAt = now,
             databaseVersion = databaseVersion,
             libraries = metas,
-            entries = entries
+            entries = entries,
+            extendedPractice = extended
         )
         BackupValidator.validateManifest(manifest, limits)
 
@@ -135,7 +148,7 @@ class BackupWriter(private val limits: BackupLimits = BackupLimits()) {
             header.record.sourceText?.let { text ->
                 val bytes = text.toByteArray(Charsets.UTF_8)
                 zip.putNextEntry(ZipEntry(textEntry(index)))
-                val limited = LimitedOutputStream(zip, minOf(limits.maxEntryBytes, limits.maxStringBytes.toLong(), 512L * 1024), budget)
+                val limited = LimitedOutputStream(zip, limits.sourceTextBytes, budget)
                 limited.write(bytes)
                 limited.flush()
                 zip.closeEntry()

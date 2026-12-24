@@ -38,7 +38,8 @@ data class BackupManifest(
     val createdAt: Long,
     val databaseVersion: Int,
     val libraries: List<BackupLibraryMeta>,
-    val entries: List<BackupEntryRef>
+    val entries: List<BackupEntryRef>,
+    val extendedPractice: Boolean = false
 )
 
 /** An answer plus the historical snapshot captured at submit time (null = unavailable). */

@@ -22,6 +22,7 @@ val ANDROID_BACKUP_LIMITS = BackupLimits(
     maxEntryBytes = 32L * 1024 * 1024,
     maxTotalBytes = 64L * 1024 * 1024,
     maxLineBytes = 2 * 1024 * 1024,
+    maxSessionLineBytes = 8 * 1024 * 1024,
     maxStringBytes = 256 * 1024,
     maxQuestionsPerLibrary = 20_000,
     maxSessionsPerLibrary = 20_000,

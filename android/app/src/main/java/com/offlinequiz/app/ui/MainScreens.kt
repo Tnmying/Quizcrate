@@ -88,7 +88,7 @@ fun LearningOverviewScreen(wrongbook: Boolean, onBack: () -> Unit, onOpenLibrary
     var stats by remember { mutableStateOf<Map<String, PracticeLibraryStats>?>(null) }
     var error by remember { mutableStateOf(false) }
     var retry by remember { mutableIntStateOf(0) }
-    LaunchedEffect(libraries, retry) {
+    LaunchedEffect(libraries, retry, practiceDay()) {
         stats = null; error = false
         try { stats = vm.learningStats(libraries) }
         catch (e: CancellationException) { throw e }
@@ -112,12 +112,16 @@ fun LearningOverviewScreen(wrongbook: Boolean, onBack: () -> Unit, onOpenLibrary
                     Text("累计已刷  ${totals.effective} 题次", style = MaterialTheme.typography.headlineSmall)
                     Text("正确率  ${totals.accuracyLabel}    正确 ${totals.correct} / 错误 ${totals.incorrect}")
                     Text("普通练习完成 ${values.sumOf { it.rounds.normalCompleted }} 遍")
-                    Text("历史错题 ${values.sumOf { it.wrongQuestionCount }} 题 · 待复习 ${values.sumOf { it.dueQuestionCount }} 题")
+                    Text("历史错题 ${values.sumOf { it.wrongQuestionCount }} 题 · 今日复习 ${values.sumOf { it.todayCount }} 题")
                     Text("含自动判题与自评；跳过不计题量或正确率。各题库完成遍数相加，单题复习不增加遍数。", style = MaterialTheme.typography.bodySmall)
                     if (totals.effective == 0) Text("还没有有效作答记录，开始一次练习吧。")
                 }
             }
-            val shown = libraries.filter { !wrongbook || (loadedStats[it.library.id]?.wrongQuestionCount ?: 0) > 0 }
+            val shown = libraries.filter { library ->
+                val statsForLibrary = loadedStats[library.library.id]
+                !wrongbook || statsForLibrary?.let { it.wrongQuestionCount > 0 || it.todayCount > 0 ||
+                    it.nextReviewDay != null } == true
+            }.let { if (wrongbook) it.sortedByDescending { library -> loadedStats[library.library.id]?.todayCount } else it }
             if (wrongbook && shown.isEmpty()) item {
                 GlassCard {
                     Image(painterResource(R.drawable.mascot_wrong_empty), null, Modifier.size(100.dp).align(Alignment.CenterHorizontally))
@@ -128,7 +132,7 @@ fun LearningOverviewScreen(wrongbook: Boolean, onBack: () -> Unit, onOpenLibrary
             items(shown, key = { it.library.id }) { library ->
                 val s = loadedStats[library.library.id] ?: return@items
                 EntryCard(library.library.name,
-                    if (wrongbook) "待复习 ${s.dueQuestionCount} 题 · 历史错题 ${s.wrongQuestionCount} 题"
+                    if (wrongbook) "今日复习 ${s.todayCount} 题 · 历史错题 ${s.wrongQuestionCount} 题"
                     else "累计 ${s.totals.effective} 题次 · 正确率 ${s.totals.accuracyLabel}",
                     if (wrongbook) AppIcons.Review else AppIcons.Stats) { onOpenLibrary(library.library.id) }
             }
@@ -149,12 +153,13 @@ fun InformationScreen(about: Boolean, onBack: () -> Unit) {
                 Text("项目采用 MIT 许可。第三方组件及许可证见项目仓库中的许可说明。")
                 TextButton(onClick = { uriHandler.openUri("https://github.com/Tnmying/Quizcrate") }) { Text("在浏览器查看开源项目") }
             } else {
-                Text("1. 在学习页导入文字型 PDF、TXT 或粘贴题目，默认自动识别混合题型。检查预览后保存；推荐格式与示例见下方说明。")
-                Text("2. 点击题库可顺序或随机练习，也可继续未完成轮次。首页只显示最近的一次。")
+                Text("1. 在学习页选文件或粘贴题目，预览中可以补充答案、查看异常，核对后保存。")
+                Text("2. 题库里可整库练习或自定义组卷。智能练习优先安排到期题，穿插未做题和久未练习的题。各类进度独立，首页只显示最近一轮。")
                 Text("3. 题库卡片向左滑可查看详情或删除，名称旁的铅笔用于重命名。")
                 Text("4. 题目管理支持筛选、关键词搜索、右侧快速滑块和编辑；正常题无需先校对。")
-                Text("5. 错题页按题库复习，可查看历史或单题重练。跳过不计有效作答，偷看答案计为错误。")
-                Text("6. 更换手机前，在“我的 → 备份与恢复”导出备份。恢复会创建新副本，不覆盖现有题库。")
+                Text("5. 答错或偷看后可以立即改正。当天改对或答对但标记不确定，次日会再出现。独立答对后逐步延长复习间隔。")
+                Text("6. 错题本搜索后只练匹配题。上轮复盘可以回看答案、重练错题或补做跳过题。跳过不计入正确率。")
+                Text("7. 更换手机前，在“我的 → 备份与恢复”导出备份。恢复会创建新副本，不覆盖现有题库。")
             }
         } }
         if (!about) importFormatGuideItems()

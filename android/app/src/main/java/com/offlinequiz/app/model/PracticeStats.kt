@@ -1,5 +1,6 @@
 package com.offlinequiz.app.model
 
+import java.time.ZoneId
 import kotlin.math.roundToInt
 
 /** Display totals only: persisted automatic/self-assessment origins remain unchanged. */
@@ -23,17 +24,25 @@ data class PracticeRoundCounts(val normalCompleted: Int = 0, val wrongbookComple
     }
 }
 
-data class PracticeStatsSnapshot(val history: List<PracticeHistoryEntry>, val rounds: PracticeRoundCounts)
+data class PracticeStatsSnapshot(
+    val history: List<PracticeHistoryEntry>, val rounds: PracticeRoundCounts,
+    val lastRoundId: String? = null
+)
 
 /** Where a practice session came from. Persisted so a resumed session keeps its label. */
 object PracticeSources {
     const val NORMAL = "normal"
     const val WRONGBOOK = "wrongbook"
     const val SINGLE_REVIEW = "single_review"
+    const val CUSTOM = "custom"
+    const val RETRY = "retry"
 
     fun label(source: String): String = when (source) {
-        WRONGBOOK -> "错题重练"
+        WRONGBOOK -> "错题复习"
         SINGLE_REVIEW -> "单题复习"
+        CUSTOM -> "自定义练习"
+        RETRY -> "本轮重练"
+        NORMAL -> "整库练习"
         else -> "练习"
     }
 
@@ -132,7 +141,13 @@ data class PracticeQuestionStats(
     val contentChanged: Boolean,
     val historicalWrong: Boolean,
     val mastery: PracticeMastery,
-    val optionTexts: List<String> = emptyList()
+    val optionTexts: List<String> = emptyList(),
+    val review: ReviewSchedule? = null,
+    val currentAttempts: Int = 0,
+    val currentErrors: Int = 0,
+    val lastCurrentAt: Long? = null,
+    /** Last action was a skip on this version. Affects draw order only, never mastery. */
+    val pendingSkipAt: Long? = null
 ) {
     val automaticTotal: Int get() = automaticCorrect + automaticIncorrect
     val selfTotal: Int get() = remembered + forgotten
@@ -161,7 +176,9 @@ data class PracticeLibraryStats(
     val lastPracticeAt: Long?,
     val wrongQuestionCount: Int,
     val dueQuestionCount: Int,
-    val rounds: PracticeRoundCounts = PracticeRoundCounts()
+    val rounds: PracticeRoundCounts = PracticeRoundCounts(),
+    val todayCount: Int = dueQuestionCount,
+    val nextReviewDay: Long? = null
 ) {
     val automaticTotal: Int get() = automaticCorrect + automaticIncorrect
     val selfTotal: Int get() = remembered + forgotten
@@ -182,7 +199,12 @@ data class PracticeLibraryReport(
     /** Every question that was ever answered incorrectly (automatic) or "forgotten" (self). */
     val wrongbook: List<PracticeQuestionStats>,
     /** Wrongbook questions whose current content version is still due. */
-    val due: List<PracticeQuestionStats>
+    val due: List<PracticeQuestionStats>,
+    /** Includes previously corrected questions that have reached their next review date. */
+    val today: List<PracticeQuestionStats> = due,
+    val reviewPool: List<PracticeQuestionStats> = wrongbook,
+    val asOfDay: Long = ReviewSchedule.today(),
+    val lastRoundId: String? = null
 )
 
 data class QuestionHistoryRecord(
@@ -212,24 +234,87 @@ object PracticeStatsCalculator {
     fun report(
         questions: List<StoredQuestion>,
         history: List<PracticeHistoryEntry>,
-        rounds: PracticeRoundCounts = PracticeRoundCounts()
+        rounds: PracticeRoundCounts = PracticeRoundCounts(),
+        zone: ZoneId = ZoneId.systemDefault(),
+        today: Long = ReviewSchedule.today(zone)
     ): PracticeLibraryReport {
-        val byQuestion = history.groupBy { it.answer.questionId }
-        val stats = questions.sortedBy { it.position }
-            .mapNotNull { question ->
-                byQuestion[question.id]?.let { entries -> questionStats(question, entries) }
+        val accumulator = Accumulator(questions, zone, today)
+        history.sortedWith(chronologicalByQuestion).forEach { accumulator.record(it.signal()) }
+        return accumulator.finish(rounds)
+    }
+
+    private val chronologicalByQuestion = compareBy<PracticeHistoryEntry>(
+        { it.answer.questionId }, { it.answer.submittedAt }, { it.answer.id }
+    )
+
+    internal data class Signal(
+        val questionId: String,
+        val kind: String,
+        val result: String,
+        val submittedAt: Long,
+        val uncertain: Boolean,
+        val version: String?
+    )
+
+    private fun PracticeHistoryEntry.signal() = Signal(
+        answer.questionId, answer.kind, answer.result, answer.submittedAt,
+        answer.userAnswer.uncertain, referenceSnapshot?.let(PracticeContentVersion::canonical)
+    )
+
+    /** Input is grouped by question, then ordered by submission time and stable answer ID.
+     * Keep one working schedule and one final result per question, never the whole answer log.
+     */
+    internal class Accumulator(
+        questions: List<StoredQuestion>, private val zone: ZoneId, private val today: Long
+    ) {
+        private val bank = questions.associateBy { it.id }
+        private val totals = Counts()
+        private val completed = mutableListOf<PracticeQuestionStats>()
+        private var activeId: String? = null
+        private var active: QuestionProgress? = null
+        private var questionCount = 0
+
+        fun includes(id: String) = id in bank
+
+        fun record(signal: Signal) {
+            if (signal.questionId != activeId) {
+                active?.let { completed.add(it.finish()) }
+                activeId = signal.questionId
+                active = bank[signal.questionId]?.let { QuestionProgress(it, zone) }
+                questionCount++
             }
-        // Sorting happens once per computed report, never during recomposition.
-        val wrongbook = stats.filter { it.historicalWrong }.sortedWith(
-            compareByDescending<PracticeQuestionStats> { it.lastPracticeAt ?: Long.MIN_VALUE }
-                .thenBy { it.position }
-        )
-        return PracticeLibraryReport(
-            overview = overview(history, stats).copy(rounds = rounds),
-            questions = stats,
-            wrongbook = wrongbook,
-            due = wrongbook.filter { it.mastery.isDue }
-        )
+            // Lifetime totals include historical answers even for questions since removed.
+            totals.record(signal)
+            active?.record(signal)
+        }
+
+        fun finish(rounds: PracticeRoundCounts): PracticeLibraryReport {
+            active?.let { completed.add(it.finish()) }
+            active = null
+            val stats = completed.sortedWith(compareBy({ it.position }, { it.questionId }))
+            // Sorting happens once per computed report, never during recomposition.
+            val pool = stats.filter { it.review != null || it.historicalWrong }.sortedWith(
+                compareByDescending<PracticeQuestionStats> { it.lastPracticeAt ?: Long.MIN_VALUE }
+                    .thenBy { it.position }
+            )
+            val wrongbook = pool.filter { it.historicalWrong }
+            val ready = pool.filter { it.mastery.isDue || (it.review?.dueDay ?: Long.MAX_VALUE) <= today }
+                .sortedWith(ReviewSchedule.order(today))
+            return PracticeLibraryReport(
+                overview = totals.overview(questionCount, stats).copy(
+                    rounds = rounds,
+                    todayCount = ready.count { it.practicable },
+                    nextReviewDay = pool.asSequence().filter { it.practicable }.mapNotNull { it.review?.dueDay }
+                        .filter { it > today }.minOrNull()
+                ),
+                questions = stats,
+                wrongbook = wrongbook,
+                due = wrongbook.filter { it.mastery.isDue },
+                today = ready,
+                reviewPool = pool,
+                asOfDay = today
+            )
+        }
     }
 
     fun questionHistory(
@@ -254,95 +339,23 @@ object PracticeStatsCalculator {
 
     fun questionStats(
         question: StoredQuestion,
-        entries: List<PracticeHistoryEntry>
+        entries: List<PracticeHistoryEntry>,
+        zone: ZoneId = ZoneId.systemDefault()
     ): PracticeQuestionStats {
-        val current = PracticeContentVersion.canonical(question.toPracticeSnapshot())
-        var automaticCorrect = 0
-        var automaticIncorrect = 0
-        var remembered = 0
-        var forgotten = 0
-        var skipped = 0
-        var lastPracticeAt: Long? = null
-        var lastCurrentVersionAnswer: PracticeHistoryEntry? = null
-        var contentChanged = false
-
-        val ordered = entries.sortedWith(
-            compareBy({ it.answer.submittedAt }, { it.answer.id })
-        )
-        for (entry in ordered) {
-            val answer = entry.answer
-            when (answer.kind) {
-                PracticeAnswerKinds.AUTOMATIC -> when (answer.result) {
-                    PracticeResults.CORRECT -> automaticCorrect++
-                    PracticeResults.INCORRECT -> automaticIncorrect++
-                }
-                PracticeAnswerKinds.SELF_ASSESSMENT, PracticeAnswerKinds.PEEKED -> when (answer.result) {
-                    PracticeResults.REMEMBERED -> remembered++
-                    PracticeResults.FORGOTTEN -> forgotten++
-                }
-                PracticeAnswerKinds.SKIPPED -> skipped++
-            }
-            if (answer.kind == PracticeAnswerKinds.AUTOMATIC ||
-                answer.kind == PracticeAnswerKinds.SELF_ASSESSMENT || answer.kind == PracticeAnswerKinds.PEEKED
-            ) {
-                lastPracticeAt = maxOf(lastPracticeAt ?: answer.submittedAt, answer.submittedAt)
-                if (PracticeContentVersion.matches(entry.referenceSnapshot, current)) {
-                    lastCurrentVersionAnswer = entry
-                } else if (entry.referenceSnapshot != null) {
-                    contentChanged = true
-                }
-            }
-        }
-
-        val historicalWrong = automaticIncorrect > 0 || forgotten > 0
-        val mastery = when {
-            lastCurrentVersionAnswer != null -> when (lastCurrentVersionAnswer.answer.result) {
-                PracticeResults.CORRECT -> PracticeMastery.Passed(PracticeAnswerKinds.AUTOMATIC)
-                PracticeResults.INCORRECT -> PracticeMastery.Due(PracticeAnswerKinds.AUTOMATIC)
-                PracticeResults.REMEMBERED -> PracticeMastery.Passed(PracticeAnswerKinds.SELF_ASSESSMENT)
-                PracticeResults.FORGOTTEN -> PracticeMastery.Due(lastCurrentVersionAnswer.answer.kind)
-                else -> PracticeMastery.NotPracticed
-            }
-            historicalWrong -> PracticeMastery.DueAfterEdit
-            else -> PracticeMastery.NotPracticed
-        }
-
-        return PracticeQuestionStats(
-            questionId = question.id,
-            libraryId = question.libraryId,
-            position = question.position,
-            type = question.type,
-            originalNumber = question.originalNumber,
-            stem = question.stem,
-            practicable = PracticeEligibility.classify(question) == EligibilityStatus.ELIGIBLE,
-            automaticCorrect = automaticCorrect,
-            automaticIncorrect = automaticIncorrect,
-            remembered = remembered,
-            forgotten = forgotten,
-            skipped = skipped,
-            lastPracticeAt = lastPracticeAt,
-            contentChanged = contentChanged,
-            historicalWrong = historicalWrong,
-            mastery = mastery,
-            optionTexts = question.options.map { it.text }
-        )
+        val progress = QuestionProgress(question, zone)
+        entries.sortedWith(compareBy({ it.answer.submittedAt }, { it.answer.id })).forEach { progress.record(it.signal()) }
+        return progress.finish()
     }
 
-    private fun overview(
-        history: List<PracticeHistoryEntry>,
-        stats: List<PracticeQuestionStats>
-    ): PracticeLibraryStats {
+    private class Counts {
         var automaticCorrect = 0
         var automaticIncorrect = 0
         var remembered = 0
         var forgotten = 0
         var skipped = 0
         var lastPracticeAt: Long? = null
-        val answeredQuestions = mutableSetOf<String>()
 
-        for (entry in history) {
-            val answer = entry.answer
-            answeredQuestions += answer.questionId
+        fun record(answer: Signal) {
             when (answer.kind) {
                 PracticeAnswerKinds.AUTOMATIC -> when (answer.result) {
                     PracticeResults.CORRECT -> automaticCorrect++
@@ -354,25 +367,93 @@ object PracticeStatsCalculator {
                 }
                 PracticeAnswerKinds.SKIPPED -> skipped++
             }
-            if (answer.kind == PracticeAnswerKinds.AUTOMATIC ||
-                answer.kind == PracticeAnswerKinds.SELF_ASSESSMENT || answer.kind == PracticeAnswerKinds.PEEKED
+            if (answer.kind == PracticeAnswerKinds.AUTOMATIC || answer.kind == PracticeAnswerKinds.SELF_ASSESSMENT ||
+                answer.kind == PracticeAnswerKinds.PEEKED
             ) {
                 lastPracticeAt = maxOf(lastPracticeAt ?: answer.submittedAt, answer.submittedAt)
             }
         }
 
-        return PracticeLibraryStats(
+        fun overview(questionCount: Int, stats: List<PracticeQuestionStats>) = PracticeLibraryStats(
             practiceCount = automaticCorrect + automaticIncorrect + remembered + forgotten,
             automaticCorrect = automaticCorrect,
             automaticIncorrect = automaticIncorrect,
             remembered = remembered,
             forgotten = forgotten,
             skipped = skipped,
-            questionCount = answeredQuestions.size,
+            questionCount = questionCount,
             lastPracticeAt = lastPracticeAt,
             wrongQuestionCount = stats.count { it.historicalWrong },
             dueQuestionCount = stats.count { it.historicalWrong && it.mastery.isDue }
         )
+    }
+
+    private class QuestionProgress(private val question: StoredQuestion, zone: ZoneId) {
+        private val current = PracticeContentVersion.canonical(question.toPracticeSnapshot())
+        private val counts = Counts()
+        private val tracker = ReviewTracker(zone)
+        private var last: Signal? = null
+        private var pendingSkipAt: Long? = null
+        private var contentChanged = false
+        private var lastErrorAt: Long? = null
+        private var currentAttempts = 0
+        private var currentErrors = 0
+
+        fun record(answer: Signal) {
+            counts.record(answer)
+            if (answer.kind == PracticeAnswerKinds.SKIPPED) {
+                if (answer.version == current) pendingSkipAt = answer.submittedAt
+                return
+            }
+            if (answer.kind != PracticeAnswerKinds.AUTOMATIC && answer.kind != PracticeAnswerKinds.SELF_ASSESSMENT &&
+                answer.kind != PracticeAnswerKinds.PEEKED) return
+            val error = answer.result == PracticeResults.INCORRECT || answer.result == PracticeResults.FORGOTTEN
+            if (error) lastErrorAt = answer.submittedAt
+            if (answer.version == current) {
+                last = answer
+                pendingSkipAt = null
+                currentAttempts++
+                if (error) currentErrors++
+                tracker.record(answer)
+            } else if (answer.version != null) contentChanged = true
+        }
+
+        fun finish(): PracticeQuestionStats {
+            val latest = last
+            val historicalWrong = counts.automaticIncorrect > 0 || counts.forgotten > 0
+            val mastery = when (latest?.result) {
+                PracticeResults.CORRECT -> PracticeMastery.Passed(PracticeAnswerKinds.AUTOMATIC)
+                PracticeResults.INCORRECT -> PracticeMastery.Due(PracticeAnswerKinds.AUTOMATIC)
+                PracticeResults.REMEMBERED -> PracticeMastery.Passed(PracticeAnswerKinds.SELF_ASSESSMENT)
+                PracticeResults.FORGOTTEN -> PracticeMastery.Due(latest.kind)
+                null -> if (historicalWrong) PracticeMastery.DueAfterEdit else PracticeMastery.NotPracticed
+                else -> PracticeMastery.NotPracticed
+            }
+            return PracticeQuestionStats(
+                questionId = question.id,
+                libraryId = question.libraryId,
+                position = question.position,
+                type = question.type,
+                originalNumber = question.originalNumber,
+                stem = question.stem,
+                practicable = PracticeEligibility.classify(question) == EligibilityStatus.ELIGIBLE,
+                automaticCorrect = counts.automaticCorrect,
+                automaticIncorrect = counts.automaticIncorrect,
+                remembered = counts.remembered,
+                forgotten = counts.forgotten,
+                skipped = counts.skipped,
+                lastPracticeAt = counts.lastPracticeAt,
+                contentChanged = contentChanged,
+                historicalWrong = historicalWrong,
+                mastery = mastery,
+                optionTexts = question.options.map { it.text },
+                review = tracker.finish(historicalWrong, lastErrorAt),
+                currentAttempts = currentAttempts,
+                currentErrors = currentErrors,
+                lastCurrentAt = latest?.submittedAt,
+                pendingSkipAt = pendingSkipAt
+            )
+        }
     }
 }
 
@@ -400,7 +481,7 @@ object PracticeHistoryText {
         val type = snapshot?.type
         return when (type) {
             QuestionTypes.SINGLE_CHOICE,
-            QuestionTypes.MULTIPLE_CHOICE -> answer.selectedKeys.joinToString("、").ifEmpty { "未作答" }
+            QuestionTypes.MULTIPLE_CHOICE -> snapshot.displayKeys(answer.selectedKeys).joinToString("、").ifEmpty { "未作答" }
             QuestionTypes.TRUE_FALSE -> when (answer.selectedKeys.firstOrNull()) {
                 "√" -> "正确（√）"
                 "×" -> "错误（×）"
@@ -422,7 +503,7 @@ object PracticeHistoryText {
         if (snapshot == null) return "当时的题目快照不可用"
         return when (snapshot.type) {
             QuestionTypes.SINGLE_CHOICE,
-            QuestionTypes.MULTIPLE_CHOICE -> snapshot.answers.joinToString("、").ifEmpty { "未设置" }
+            QuestionTypes.MULTIPLE_CHOICE -> snapshot.displayKeys(snapshot.answers).joinToString("、").ifEmpty { "未设置" }
             QuestionTypes.TRUE_FALSE -> when (snapshot.answers.firstOrNull()?.trim().orEmpty()) {
                 "√", "✓", "✔", "对", "正确", "T", "TRUE", "true" -> "正确（√）"
                 "×", "✗", "✘", "错", "错误", "F", "FALSE", "false" -> "错误（×）"

@@ -28,8 +28,8 @@ data class HistorySnapshotView(
                 typeLabel = snapshot?.let { QuestionTypes.label(it.type) }.orEmpty(),
                 originalNumber = snapshot?.originalNumber,
                 stem = snapshot?.stem.orEmpty(),
-                options = snapshot?.options.orEmpty().map {
-                    HistorySnapshotOption(key = it.key, text = it.text)
+                options = snapshot?.displayOptions().orEmpty().map {
+                    HistorySnapshotOption(key = snapshot?.displayKey(it.key) ?: it.key, text = it.text)
                 },
                 userAnswer = PracticeHistoryText.userAnswer(snapshot, record.answer.userAnswer),
                 referenceAnswer = snapshot?.let { PracticeHistoryText.referenceAnswer(it) }.orEmpty()

@@ -21,7 +21,8 @@ data class AppRouteState(
     val questionFilter: String = "ALL",
     val wrongbookReturn: String = Route.LIBRARY,
     val backupReturn: String = Route.HOME,
-    val libraryReturn: String = Route.HOME
+    val libraryReturn: String = Route.HOME,
+    val retryParent: String = ""
 ) {
 
     object Route {
@@ -74,7 +75,14 @@ data class AppRouteState(
     fun openPractice(sessionId: String, from: String): AppRouteState = copy(
         route = Route.PRACTICE,
         practiceSessionId = sessionId,
-        practiceReturn = from
+        practiceReturn = from,
+        retryParent = ""
+    )
+
+    /** Keep a single link back to the source result, even after several short retries. */
+    fun openRetry(sessionId: String) = copy(
+        route = Route.PRACTICE, practiceSessionId = sessionId,
+        retryParent = retryParent.ifEmpty { practiceSessionId }
     )
 
     fun backFromHistory(): AppRouteState = copy(route = historyReturn)
@@ -82,7 +90,7 @@ data class AppRouteState(
     fun backFromWrongbook(): AppRouteState = copy(route = wrongbookReturn)
 
     fun backFromLibrary(): AppRouteState =
-        copy(route = libraryReturn, libraryId = "", practiceSessionId = "")
+        copy(route = libraryReturn, libraryId = "", practiceSessionId = "", retryParent = "")
 
     fun backFromEditor(): AppRouteState = copy(
         route = editorReturn,
@@ -91,7 +99,8 @@ data class AppRouteState(
     )
 
     fun backFromPractice(): AppRouteState =
-        copy(route = practiceReturn, practiceSessionId = "")
+        if (retryParent.isNotEmpty()) copy(route = Route.PRACTICE, practiceSessionId = retryParent, retryParent = "")
+        else copy(route = practiceReturn, practiceSessionId = "")
 
     fun backFromImport(): AppRouteState = copy(route = Route.HOME)
 
@@ -106,7 +115,7 @@ data class AppRouteState(
         practiceReturn,
         editorReturn,
         historyReturn,
-        questionFilter, wrongbookReturn, backupReturn, libraryReturn
+        questionFilter, wrongbookReturn, backupReturn, libraryReturn, retryParent
     )
 
     companion object {
@@ -123,7 +132,8 @@ data class AppRouteState(
                 questionFilter = values.getOrElse(7) { "ALL" },
                 wrongbookReturn = values.getOrElse(8) { Route.LIBRARY },
                 backupReturn = values.getOrElse(9) { Route.HOME },
-                libraryReturn = values.getOrElse(10) { Route.HOME }
+                libraryReturn = values.getOrElse(10) { Route.HOME },
+                retryParent = values.getOrElse(11) { "" }
             )
         }
 

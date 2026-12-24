@@ -35,6 +35,7 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
+import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.text.font.FontWeight
@@ -60,14 +61,15 @@ fun LibraryDetailScreen(
     onOpenReview: () -> Unit
 ) {
     val viewModel: LibraryDetailViewModel = viewModel(key = "library-$libraryId")
-    LaunchedEffect(libraryId) { viewModel.load(libraryId) }
+    LaunchedEffect(libraryId, practiceDay()) { viewModel.load(libraryId) }
 
-    BackHandler { if (!viewModel.maintaining) onBack() }
+    BackHandler { if (!viewModel.maintaining && !viewModel.startingPractice) onBack() }
 
     val library = viewModel.library
     val questions = viewModel.questions
     val snackbar = remember { SnackbarHostState() }
     var showDetails by remember { mutableStateOf(false) }
+    var showPlan by rememberSaveable(libraryId) { mutableStateOf(false) }
     var endRoundId by remember { mutableStateOf<String?>(null) }
     var resetStats by remember { mutableStateOf(false) }
 
@@ -138,6 +140,11 @@ fun LibraryDetailScreen(
                     structureExcluded = eligibility.structureExcluded,
                     unsupportedExcluded = eligibility.unsupportedTypeExcluded,
                     active = activePractice,
+                    otherRounds = viewModel.openRounds.filterNot { it.source == PracticeSources.NORMAL },
+                    onOpenRound = onOpenPractice,
+                    onEndRound = { id -> viewModel.clearMaintenanceError(); endRoundId = id },
+                    customReady = viewModel.stats != null && !viewModel.statsLoading,
+                    onCustom = { showPlan = true },
                     practiceLoaded = viewModel.practiceLoaded,
                     practiceLoadFailed = viewModel.practiceLoadFailed,
                     starting = viewModel.startingPractice || viewModel.maintaining,
@@ -160,6 +167,7 @@ fun LibraryDetailScreen(
                         (viewModel.stats == null && viewModel.loading),
                     error = viewModel.statsError,
                     onRetry = viewModel::retryStats,
+                    onOpenRound = onOpenPractice,
                     resetEnabled = library != null && !viewModel.maintaining && !viewModel.startingPractice,
                     onReset = { viewModel.clearMaintenanceError(); resetStats = true },
                     onOpenWrongbook = onOpenWrongbook
@@ -172,6 +180,17 @@ fun LibraryDetailScreen(
                 }
             }
         }
+    }
+
+    if (showPlan) viewModel.stats?.let { report ->
+        PracticePlanDialog(eligibility.eligible, report,
+            active = viewModel.openRounds.firstOrNull { it.source == PracticeSources.CUSTOM },
+            onClose = { showPlan = false },
+            onStart = { plan, ids, previous ->
+                showPlan = false
+                viewModel.startCustom(plan, ids, previous)
+            }
+        )
     }
 
     if (showDetails && library != null) {
@@ -192,7 +211,7 @@ fun LibraryDetailScreen(
             text = {
                 Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
                     Text(if (endingId != null)
-                        "结束当前未完成的一轮，保留已有作答、统计和错题，不增加完成遍数。之后可重新选择顺序或随机练习。"
+                        "只结束选中的这一轮，保留作答记录和错题。其他练习进度不变。"
                     else "清除“${library?.name.orEmpty()}”的全部练习记录、完成遍数和错题，并结束未完成轮次。题目、校对内容和原 PDF 保留。此操作不能撤销。")
                     viewModel.maintenanceError?.let { Text(it, color = MaterialTheme.colorScheme.error) }
                     if (viewModel.maintaining) Text("正在保存，请稍候…")
@@ -219,6 +238,11 @@ private fun PracticeEntryCard(
     structureExcluded: Int,
     unsupportedExcluded: Int,
     active: PracticeSessionSummary?,
+    otherRounds: List<PracticeSessionSummary>,
+    onOpenRound: (String) -> Unit,
+    onEndRound: (String) -> Unit,
+    customReady: Boolean,
+    onCustom: () -> Unit,
     practiceLoaded: Boolean,
     practiceLoadFailed: Boolean,
     starting: Boolean,
@@ -235,16 +259,15 @@ private fun PracticeEntryCard(
             verticalArrangement = Arrangement.spacedBy(6.dp)
         ) {
             Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
-                Text("练习", modifier = Modifier.weight(1f),
+                Text("练习 · $eligibleCount 题可练", modifier = Modifier.weight(1f),
                     style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.Bold)
-                IconButton(onClick = onReset, enabled = active != null && practiceLoaded && !starting) {
+                TextButton(onClick = onCustom, enabled = eligibleCount > 0 && customReady && practiceLoaded && !starting) {
+                    Text("自定义")
+                }
+                if (active != null) IconButton(onClick = onReset, enabled = practiceLoaded && !starting) {
                     Icon(AppIcons.Reset, contentDescription = "结束本轮练习", modifier = Modifier.size(18.dp))
                 }
             }
-            Text(
-                "可练习 $eligibleCount 题",
-                style = MaterialTheme.typography.bodyMedium
-            )
             if (reviewExcluded + structureExcluded + unsupportedExcluded > 0) {
                 Text(
                     "暂不可练习：识别有疑问 $reviewExcluded · 结构异常 $structureExcluded" +
@@ -303,6 +326,16 @@ private fun PracticeEntryCard(
                     )
                 }
             }
+            if (practiceLoaded) otherRounds.forEach { round ->
+                Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+                    GlassActionButton(onClick = { onOpenRound(round.id) }, enabled = !starting, modifier = Modifier.weight(1f)) {
+                        Text("继续${PracticeSources.label(round.source)} · ${round.progressLabel}")
+                    }
+                    IconButton(onClick = { onEndRound(round.id) }, enabled = !starting) {
+                        Icon(AppIcons.Reset, contentDescription = "结束${PracticeSources.label(round.source)}", modifier = Modifier.size(18.dp))
+                    }
+                }
+            }
             if (starting) {
                 Text(
                     "正在创建练习…",
@@ -321,6 +354,7 @@ private fun LibraryStatsCard(
     loading: Boolean,
     error: String?,
     onRetry: () -> Unit,
+    onOpenRound: (String) -> Unit,
     resetEnabled: Boolean,
     onReset: () -> Unit,
     onOpenWrongbook: () -> Unit
@@ -330,6 +364,11 @@ private fun LibraryStatsCard(
             Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
                 Text("统计", modifier = Modifier.weight(1f),
                     style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.Bold)
+                stats?.lastRoundId?.let { id ->
+                    TextButton(onClick = { onOpenRound(id) }, enabled = resetEnabled && !loading) {
+                        Text("上轮复盘")
+                    }
+                }
                 IconButton(onClick = onReset, enabled = resetEnabled) {
                     Icon(AppIcons.Reset, contentDescription = "重置统计和错题本", modifier = Modifier.size(18.dp))
                 }
@@ -354,7 +393,7 @@ private fun LibraryStatsCard(
                 else -> {
                     val overview = stats.overview
                     Text(
-                        "总共已刷 ${overview.rounds.normalCompleted} 遍",
+                        "整库练习 ${overview.rounds.normalCompleted} 遍 · 错题复习 ${overview.rounds.wrongbookCompleted} 轮",
                         style = MaterialTheme.typography.bodyMedium
                     )
                     Text(
@@ -367,9 +406,9 @@ private fun LibraryStatsCard(
                         style = MaterialTheme.typography.bodySmall
                     )
                     Text(
-                        "历史错题 ${overview.wrongQuestionCount} · 待复习 ${overview.dueQuestionCount}",
+                        "历史错题 ${overview.wrongQuestionCount} · 今日复习 ${overview.todayCount}",
                         style = MaterialTheme.typography.bodySmall,
-                        color = if (overview.dueQuestionCount > 0) {
+                        color = if (overview.todayCount > 0) {
                             MaterialTheme.colorScheme.error
                         } else {
                             MaterialTheme.colorScheme.onSurfaceVariant

@@ -18,50 +18,52 @@ object QuestionMapper {
         libraryId: String,
         idFactory: () -> String
     ): List<StoredQuestion> {
-        return result.questions.mapIndexed { index, parsed ->
-            val blanks = parsed.blanks.map(::blankFromModel)
-            val options = parsed.options.map(::optionFromModel)
-            val answers = parsed.answers.toList()
-            val acceptable: List<List<String>> = if (parsed.type == QuestionTypes.FILL_BLANK) {
-                List(answers.size) { emptyList<String>() }
-            } else {
-                emptyList()
-            }
-            StoredQuestion(
-                id = idFactory(),
-                libraryId = libraryId,
-                position = index,
-                type = parsed.type.orEmpty().ifEmpty { QuestionTypes.UNKNOWN },
-                originalNumber = parsed.originalNumber,
-                numberValue = parsed.numberValue?.toInt(),
-                sectionTitle = parsed.sectionTitle,
-                stem = parsed.stem.orEmpty(),
-                stemWithAnswer = parsed.stemWithAnswer,
-                originalSentence = parsed.originalSentence,
-                referenceAnswer = parsed.referenceAnswer,
-                optionRawText = parsed.optionRawText,
-                options = options,
-                answers = answers,
-                acceptableAnswers = acceptable,
-                sourcePages = parsed.sourcePages.toList(),
-                sourceLines = parsed.sourceLines.map { SourceLineRef(page = it.page, line = it.line) },
-                blanks = blanks,
-                learningBlankCount = if (parsed.type == QuestionTypes.FILL_BLANK) {
-                    answers.size
-                } else {
-                    parsed.learningBlankCount
-                },
-                originalReviewReasons = parsed.reviewReasons.toList(),
-                originalNeedsReview = parsed.needsReview,
-                originalStem = parsed.stem.orEmpty(),
-                originalOptions = options,
-                originalAnswers = answers,
-                originalBlanks = blanks,
-                confirmed = false,
-                confirmedAt = null,
-                editedAt = null
-            ).withFillAnswerVariants()
+        return result.questions.mapIndexed { index, parsed -> fromParsed(parsed, index, libraryId, idFactory()) }
+    }
+
+    internal fun fromParsed(parsed: Model.Question, index: Int, libraryId: String, id: String): StoredQuestion {
+        val blanks = parsed.blanks.map(::blankFromModel)
+        val options = parsed.options.map(::optionFromModel)
+        val answers = parsed.answers.toList()
+        val acceptable: List<List<String>> = if (parsed.type == QuestionTypes.FILL_BLANK) {
+            List(answers.size) { emptyList<String>() }
+        } else {
+            emptyList()
         }
+        return StoredQuestion(
+            id = id,
+            libraryId = libraryId,
+            position = index,
+            type = parsed.type.orEmpty().ifEmpty { QuestionTypes.UNKNOWN },
+            originalNumber = parsed.originalNumber,
+            numberValue = parsed.numberValue?.toInt(),
+            sectionTitle = parsed.sectionTitle,
+            stem = parsed.stem.orEmpty(),
+            stemWithAnswer = parsed.stemWithAnswer,
+            originalSentence = parsed.originalSentence,
+            referenceAnswer = parsed.referenceAnswer,
+            optionRawText = parsed.optionRawText,
+            options = options,
+            answers = answers,
+            acceptableAnswers = acceptable,
+            sourcePages = parsed.sourcePages.toList(),
+            sourceLines = parsed.sourceLines.map { SourceLineRef(page = it.page, line = it.line) },
+            blanks = blanks,
+            learningBlankCount = if (parsed.type == QuestionTypes.FILL_BLANK) {
+                answers.size
+            } else {
+                parsed.learningBlankCount
+            },
+            originalReviewReasons = parsed.reviewReasons.toList(),
+            originalNeedsReview = parsed.needsReview,
+            originalStem = parsed.stem.orEmpty(),
+            originalOptions = options,
+            originalAnswers = answers,
+            originalBlanks = blanks,
+            confirmed = false,
+            confirmedAt = null,
+            editedAt = null
+        ).withFillAnswerVariants()
     }
 
     private fun optionFromModel(option: Model.Option): QuizOption = QuizOption(

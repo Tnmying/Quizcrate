@@ -95,6 +95,7 @@ androidx.startup:startup-runtime:1.1.1	The Apache Software License, Version 2.0	
 androidx.tracing:tracing:1.2.0	The Apache Software License, Version 2.0	http://www.apache.org/licenses/LICENSE-2.0.txt
 androidx.versionedparcelable:versionedparcelable:1.1.1	The Apache Software License, Version 2.0	http://www.apache.org/licenses/LICENSE-2.0.txt
 com.google.guava:listenablefuture:1.0	UNRESOLVED: inspect upstream	
+com.microsoft.onnxruntime:onnxruntime-android:1.23.2	MIT License	https://opensource.org/licenses/MIT
 com.tom-roush:pdfbox-android:2.0.27.0	The Apache Software License, Version 2.0	http://www.apache.org/licenses/LICENSE-2.0.txt
 org.bouncycastle:bcpkix-jdk15to18:1.72	UNRESOLVED: inspect upstream	
 org.bouncycastle:bcprov-jdk15to18:1.72	UNRESOLVED: inspect upstream	

@@ -88,9 +88,12 @@ object PracticeJudge {
         return question.answers.size == 1 && selected == question.answers.single().trim().uppercase()
     }
 
+    internal fun choiceKeys(keys: List<String>): Set<String> =
+        keys.map { it.trim().uppercase() }.filter { it.isNotEmpty() }.toSet()
+
     private fun judgeMultiple(question: PracticeQuestionSnapshot, answer: PracticeUserAnswer): Boolean {
-        val selected = answer.selectedKeys.map { it.trim().uppercase() }.filter { it.isNotEmpty() }.toSet()
-        val reference = question.answers.map { it.trim().uppercase() }.filter { it.isNotEmpty() }.toSet()
+        val selected = choiceKeys(answer.selectedKeys)
+        val reference = choiceKeys(question.answers)
         if (selected.isEmpty() || reference.size < 2) return false
         // Set equality: fewer choices, extra choices and order changes are all handled strictly.
         return selected == reference
@@ -106,14 +109,14 @@ object PracticeJudge {
     private fun judgeFill(question: PracticeQuestionSnapshot, answer: PracticeUserAnswer): Boolean {
         if (question.answers.isEmpty()) return false
         if (answer.blankAnswers.size != question.answers.size) return false
-        return question.answers.indices.all { index ->
-            val user = normalizeFillText(answer.blankAnswers[index])
-            if (user.isEmpty()) return@all false
-            val accepted = FillAnswerVariants.candidates(question.answers[index], question.acceptableAnswers.getOrNull(index).orEmpty())
-                .map { normalizeFillText(it) }
-                .filter { it.isNotEmpty() }
-            user in accepted
-        }
+        return question.answers.indices.all { matchesBlank(question, it, answer.blankAnswers[it]) }
+    }
+
+    internal fun matchesBlank(question: PracticeQuestionSnapshot, index: Int, raw: String): Boolean {
+        val user = normalizeFillText(raw)
+        return user.isNotEmpty() && FillAnswerVariants.candidates(
+            question.answers[index], question.acceptableAnswers.getOrNull(index).orEmpty()
+        ).any { user == normalizeFillText(it) }
     }
 }
 

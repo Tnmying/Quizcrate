@@ -1,6 +1,7 @@
 package com.offlinequiz.app.data
 
 import android.content.Context
+import android.database.Cursor
 import com.offlinequiz.app.model.PracticePhases
 import com.offlinequiz.app.model.PracticeSources
 import com.offlinequiz.app.model.PracticeStatuses
@@ -162,8 +163,39 @@ data class LibrarySummaryRow(
 )
 
 data class ActiveSessionRow(
-    @Embedded val session: PracticeSessionEntity,
+    val id: String,
+    val libraryId: String,
+    val mode: String,
+    val status: String,
+    val questionOrderJson: String,
+    val currentIndex: Int,
+    val phase: String,
+    val createdAt: Long,
+    val updatedAt: Long,
+    val source: String,
     val answeredCount: Int
+)
+
+// Continuation cards never need the potentially large frozen question set or draft.
+private const val OPEN_ROUNDS = """
+    SELECT s.id, s.libraryId, s.mode, s.status, s.questionOrderJson, s.currentIndex,
+           s.phase, s.createdAt, s.updatedAt, s.source,
+           (SELECT COUNT(*) FROM practice_answers a WHERE a.sessionId = s.id) AS answeredCount
+    FROM practice_sessions s
+    WHERE s.libraryId = :libraryId AND s.status = 'active' AND s.source != 'single_review'
+    ORDER BY s.updatedAt DESC, s.createdAt DESC, s.id DESC
+"""
+
+/** Mutable columns only. A tap must not read or rewrite the entire question bank. */
+data class PracticeProgress(
+    val id: String,
+    val status: String,
+    val currentIndex: Int,
+    val phase: String,
+    val draftJson: String,
+    val draftRevision: Long,
+    val updatedAt: Long,
+    val completedAt: Long?
 )
 
 data class PracticeSubmitRow(
@@ -177,7 +209,9 @@ data class PracticeHistoryRow(
     val sessionSource: String
 )
 
-data class PracticeStatsRows(val history: List<PracticeHistoryRow>, val rounds: PracticeRoundCounts)
+data class PracticeStatsRows(
+    val history: List<PracticeHistoryRow>, val rounds: PracticeRoundCounts, val lastRoundId: String?
+)
 
 @Dao
 interface LibraryDao {
@@ -239,7 +273,7 @@ interface LibraryDao {
 }
 
 @Dao
-interface PracticeDao {
+interface PracticeDao : PracticeSnapshotReader {
     @Query("""
         SELECT COUNT(CASE WHEN source = 'normal' THEN 1 END) AS normalCompleted,
                COUNT(CASE WHEN source = 'wrongbook' THEN 1 END) AS wrongbookCompleted
@@ -249,38 +283,55 @@ interface PracticeDao {
     """)
     suspend fun completedRoundCounts(libraryId: String): PracticeRoundCounts
 
+    @Query("""
+        SELECT id FROM practice_sessions
+        WHERE libraryId = :libraryId AND status = 'completed' AND phase = 'completed'
+          AND completedAt IS NOT NULL AND source IN ('normal', 'custom', 'wrongbook')
+        ORDER BY completedAt DESC, id DESC LIMIT 1
+    """)
+    suspend fun lastRoundId(libraryId: String): String?
+
     @Transaction
     suspend fun libraryStatsRows(libraryId: String): PracticeStatsRows =
-        PracticeStatsRows(historyForLibrary(libraryId), completedRoundCounts(libraryId))
+        PracticeStatsRows(historyForLibrary(libraryId), completedRoundCounts(libraryId), lastRoundId(libraryId))
 
+    // Read only the evidence used by the review scheduler. Keep repeated versions adjacent
+    // and break ties in exactly the same order as the per-question history.
+    @Query("""
+        SELECT a.questionId, a.kind, a.result, a.submittedAt, a.userAnswerJson, a.referenceSnapshotJson
+        FROM practice_answers a
+        INNER JOIN practice_sessions s ON s.id = a.sessionId
+        WHERE s.libraryId = :libraryId
+        ORDER BY a.questionId, a.submittedAt, a.id
+    """)
+    fun reportCursor(libraryId: String): Cursor
 
-    @Query(
-        """
-        SELECT s.*,
-            (SELECT COUNT(*) FROM practice_answers a WHERE a.sessionId = s.id) AS answeredCount
-        FROM practice_sessions s
-        WHERE s.libraryId = :libraryId AND s.status = 'active' AND s.source != 'single_review'
-        ORDER BY s.updatedAt DESC
-        LIMIT 1
-        """
-    )
-    fun observeActiveSession(libraryId: String): Flow<ActiveSessionRow?>
+    @Transaction
+    suspend fun readReport(libraryId: String, collect: (Cursor) -> Unit): Pair<PracticeRoundCounts, String?> {
+        reportCursor(libraryId).use(collect)
+        return completedRoundCounts(libraryId) to lastRoundId(libraryId)
+    }
 
-    @Query(
-        """
-        SELECT * FROM practice_sessions
-        WHERE libraryId = :libraryId AND status = 'active' AND source != 'single_review'
-        ORDER BY updatedAt DESC
-        LIMIT 1
-        """
-    )
-    suspend fun activeSession(libraryId: String): PracticeSessionEntity?
+    @Query(OPEN_ROUNDS)
+    fun observeOpenRounds(libraryId: String): Flow<List<ActiveSessionRow>>
 
-    @Query("SELECT * FROM practice_sessions WHERE id = :id")
-    suspend fun session(id: String): PracticeSessionEntity?
+    @Query(OPEN_ROUNDS)
+    suspend fun openRounds(libraryId: String): List<ActiveSessionRow>
 
-    @Query("SELECT * FROM practice_sessions WHERE id = :id")
-    fun observeSession(id: String): Flow<PracticeSessionEntity?>
+    @Query(OPEN_ROUNDS + " LIMIT 1")
+    suspend fun activeSession(libraryId: String): ActiveSessionRow?
+
+    @Query(SESSION_ROWS + " WHERE id = :id")
+    suspend fun sessionRow(id: String): PracticeSessionEntity?
+
+    @Transaction
+    suspend fun session(id: String): PracticeSessionEntity? = sessionRow(id)?.let { completeSession(it) }
+
+    @Query("SELECT id, status, currentIndex, phase, draftJson, draftRevision, updatedAt, completedAt FROM practice_sessions WHERE id = :id")
+    suspend fun progress(id: String): PracticeProgress?
+
+    @Update(entity = PracticeSessionEntity::class)
+    suspend fun updateProgress(progress: PracticeProgress)
 
     @Query("SELECT * FROM practice_answers WHERE sessionId = :sessionId ORDER BY position")
     suspend fun answers(sessionId: String): List<PracticeAnswerEntity>
@@ -326,18 +377,21 @@ interface PracticeDao {
     @Update
     suspend fun updateSession(session: PracticeSessionEntity)
 
-    @Query("UPDATE practice_sessions SET status = 'superseded', updatedAt = :now WHERE libraryId = :libraryId AND status = 'active'")
-    suspend fun supersedeActiveSessions(libraryId: String, now: Long)
-
-    @Query("UPDATE practice_sessions SET status = 'superseded', updatedAt = :now WHERE libraryId = :libraryId AND status = 'active' AND source = 'single_review'")
-    suspend fun supersedeSingleReviews(libraryId: String, now: Long)
+    @Query("UPDATE practice_sessions SET status = 'superseded', updatedAt = :now WHERE libraryId = :libraryId AND status = 'active' AND source = :source")
+    suspend fun supersedeSource(libraryId: String, source: String, now: Long)
 
     @Transaction
     suspend fun createSessionWithSupersede(session: PracticeSessionEntity) {
-        if (session.source == PracticeSources.SINGLE_REVIEW)
-            supersedeSingleReviews(session.libraryId, session.createdAt)
-        else supersedeActiveSessions(session.libraryId, session.createdAt)
+        supersedeSource(session.libraryId, session.source, session.createdAt)
         insertSession(session)
+    }
+
+    @Transaction
+    suspend fun createIfUnchanged(session: PracticeSessionEntity, expectedId: String?): Boolean {
+        val active = openRounds(session.libraryId).firstOrNull { it.source == session.source }
+        if (active?.id != expectedId) return false
+        createSessionWithSupersede(session)
+        return true
     }
 
     /** Inserts an answer once and moves the session to feedback in the same transaction. */
@@ -347,13 +401,13 @@ interface PracticeDao {
         expectedPosition: Int,
         answer: PracticeAnswerEntity
     ): PracticeSubmitRow? {
-        val session = session(sessionId) ?: return null
+        val session = progress(sessionId) ?: return null
         if (session.status != PracticeStatuses.ACTIVE) return null
         if (session.currentIndex != expectedPosition) return null
         val existing = answerByKey(answer.idempotencyKey)
         if (existing != null) {
             if (session.phase != PracticePhases.FEEDBACK) {
-                updateSession(
+                updateProgress(
                     session.copy(
                         phase = PracticePhases.FEEDBACK,
                         draftJson = "",
@@ -365,7 +419,7 @@ interface PracticeDao {
             return PracticeSubmitRow(existing, alreadyRecorded = true)
         }
         insertAnswer(answer)
-        updateSession(
+        updateProgress(
             session.copy(
                 phase = PracticePhases.FEEDBACK,
                 draftJson = "",
@@ -384,8 +438,8 @@ interface PracticeDao {
         nextIndex: Int,
         completed: Boolean,
         now: Long
-    ): PracticeSessionEntity? {
-        val session = session(sessionId) ?: return null
+    ): PracticeProgress? {
+        val session = progress(sessionId) ?: return null
         if (session.status != PracticeStatuses.ACTIVE) return null
         if (session.currentIndex != expectedPosition) return null
         if (session.phase != PracticePhases.FEEDBACK) return null
@@ -399,7 +453,7 @@ interface PracticeDao {
             updatedAt = now,
             completedAt = if (completed) now else null
         )
-        updateSession(updated)
+        updateProgress(updated)
         return updated
     }
 

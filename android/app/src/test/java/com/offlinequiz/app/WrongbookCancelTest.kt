@@ -7,6 +7,7 @@ import com.offlinequiz.app.model.PracticeAnswerKinds
 import com.offlinequiz.app.model.PracticeModes
 import com.offlinequiz.app.model.PracticeResults
 import com.offlinequiz.app.model.PracticeSessionRecord
+import com.offlinequiz.app.model.PracticeSources
 import com.offlinequiz.app.model.PracticeSessionSummary
 import com.offlinequiz.app.model.StoredQuestion
 import com.offlinequiz.app.model.toPracticeSnapshot
@@ -50,7 +51,7 @@ class WrongbookCancelTest {
         }
 
         fun addExistingSession(question: StoredQuestion) {
-            base.addSession(practiceSession("existing", listOf(question), libraryId = libraryId))
+            base.addSession(practiceSession("existing", listOf(question), libraryId = libraryId, source = PracticeSources.WRONGBOOK))
             base.addAnswer(
                 practiceAnswer(
                     "wrong",
@@ -98,7 +99,7 @@ class WrongbookCancelTest {
         val (fixture, _) = fixtureWithExisting()
         val gate = CompletableDeferred<Unit>()
         val store = object : PracticeStore by fixture.base {
-            override suspend fun activeSession(libraryId: String): PracticeSessionSummary? {
+            override suspend fun activeForSource(libraryId: String, source: String): PracticeSessionSummary? {
                 gate.await()
                 return null
             }
@@ -130,7 +131,7 @@ class WrongbookCancelTest {
         val (fixture, _) = fixtureWithExisting()
         val gate = CompletableDeferred<Unit>()
         val store = object : PracticeStore by fixture.base {
-            override suspend fun activeSession(libraryId: String): PracticeSessionSummary? {
+            override suspend fun activeForSource(libraryId: String, source: String): PracticeSessionSummary? {
                 gate.await()
                 return fixture.base.activeFlow.value
             }
@@ -156,7 +157,7 @@ class WrongbookCancelTest {
         val (fixture, _) = fixtureWithExisting()
         val gate = CompletableDeferred<Unit>()
         val store = object : PracticeStore by fixture.base {
-            override suspend fun activeSession(libraryId: String): PracticeSessionSummary? {
+            override suspend fun activeForSource(libraryId: String, source: String): PracticeSessionSummary? {
                 gate.await()
                 return PracticeSessionSummary(
                     id = "other",
@@ -194,7 +195,7 @@ class WrongbookCancelTest {
         val gate = CompletableDeferred<Unit>()
         var activeReads = 0
         val store = object : PracticeStore by fixture.base {
-            override suspend fun activeSession(libraryId: String): PracticeSessionSummary? {
+            override suspend fun activeForSource(libraryId: String, source: String): PracticeSessionSummary? {
                 activeReads += 1
                 if (activeReads == 1) {
                     // Simulate a slow, non-cancellable read that returns after the user retried.
@@ -236,9 +237,9 @@ class WrongbookCancelTest {
         val (fixture, _) = fixtureWithExisting()
         val writeGate = CompletableDeferred<Unit>()
         val store = object : PracticeStore by fixture.base {
-            override suspend fun createSession(session: PracticeSessionRecord) {
+            override suspend fun createIfUnchanged(session: PracticeSessionRecord, expectedId: String?): Boolean {
                 writeGate.await()
-                fixture.base.createSession(session)
+                return fixture.base.createIfUnchanged(session, expectedId)
             }
         }
         val viewModel = fixture.viewModel(UnconfinedTestDispatcher(testScheduler), store)
@@ -270,7 +271,7 @@ class WrongbookCancelTest {
         val (fixture, _) = fixtureWithExisting()
         var failures = 1
         val store = object : PracticeStore by fixture.base {
-            override suspend fun activeSession(libraryId: String): PracticeSessionSummary? {
+            override suspend fun activeForSource(libraryId: String, source: String): PracticeSessionSummary? {
                 if (failures > 0) {
                     failures -= 1
                     throw java.io.IOException("active read failed")

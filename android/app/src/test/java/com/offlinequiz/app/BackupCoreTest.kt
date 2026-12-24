@@ -1,6 +1,10 @@
 package com.offlinequiz.app
 
 import com.offlinequiz.app.backup.BackupAnswer
+import com.offlinequiz.app.backup.ANDROID_BACKUP_LIMITS
+import com.offlinequiz.app.backup.BackupError
+import com.offlinequiz.app.backup.BackupException
+import com.offlinequiz.app.backup.BackupJson
 import com.offlinequiz.app.backup.BackupIdFactory
 import com.offlinequiz.app.backup.BackupLibraryHeader
 import com.offlinequiz.app.backup.BackupPdfSource
@@ -36,6 +40,42 @@ import java.io.ByteArrayOutputStream
 
 /** End-to-end synthetic backup: export → strict read → validation → restore-as-new-copy plan. */
 class BackupCoreTest {
+
+    @Test fun sourceEntryHasItsOwnLimitAndCanAccompanyPdf() = runTest {
+        val original = fixture().source
+        for (size in listOf(262144, 262145, TextImportParser.MAX_BYTES, TextImportParser.MAX_BYTES + 1)) {
+            val text = "答案表\n1.A".let { it + " ".repeat(size - it.toByteArray().size) }
+            for (withPdf in listOf(false, true)) {
+                val header = original.headers.first()
+                val changed = header.copy(pdfAvailable = withPdf, record = header.record.copy(
+                    sourcePageCount = if (withPdf) 3 else 0, sourceText = text,
+                    pdfRelativePath = if (withPdf) header.record.pdfRelativePath else null
+                ))
+                val source = object : BackupSource by original {
+                    override suspend fun libraries() = listOf(changed, original.headers.last())
+                }
+                val out = ByteArrayOutputStream()
+                val write = runCatching { BackupWriter(ANDROID_BACKUP_LIMITS).write(source, out, 4) }
+                if (size > TextImportParser.MAX_BYTES) {
+                    assertEquals(BackupError.TOO_LARGE, (write.exceptionOrNull() as BackupException).error)
+                    continue
+                }
+                val json = org.json.JSONObject(BackupJson.encodeManifest(write.getOrThrow()))
+                assertEquals(if (withPdf) 3 else 2, json.getInt("formatVersion"))
+                if (withPdf) {
+                    val invalid = json.put("formatVersion", 2).toString()
+                    val error = runCatching { BackupJson.decodeManifest(invalid, ANDROID_BACKUP_LIMITS) }.exceptionOrNull()
+                    assertEquals(BackupError.BAD_MANIFEST, (error as BackupException).error)
+                }
+                val bundle = BackupReader(ANDROID_BACKUP_LIMITS).read(out.toByteArray().inputStream())
+                assertEquals(2, bundle.libraries.size)
+                var id = 0
+                val plan = RestorePlanner.plan(bundle, BackupIdFactory { "new-${id++}" }, 4)
+                assertEquals(text, plan.libraries.first().library.sourceText)
+                assertEquals(withPdf, plan.libraries.first().library.pdfRelativePath != null)
+            }
+        }
+    }
 
     @Test
     fun fillAnswerVariantsAndQuotedFormsSurviveBackup() = runTest {
@@ -526,6 +566,51 @@ class BackupCoreTest {
         val restored = RestorePlanner.plan(bundle, BackupIdFactory { "single-${id++}" }, 3)
         assertEquals(1, restored.libraries.single().sessions.count { it.source == PracticeSources.SINGLE_REVIEW })
         assertEquals(2, restored.libraries.single().sessions.count { it.status == PracticeStatuses.ACTIVE })
+    }
+
+    @Test
+    fun extendedPracticeBackupsRetainEverySlotOriginalKeysAndUncertainty() = runTest {
+        val f = fixture()
+        val first = f.sessionsA.first()
+        val shuffled = first.questions.first().copy(optionOrder = listOf("B", "A"))
+        val revision = first.copy(
+            source = PracticeSources.CUSTOM, mode = "smart", questions = listOf(shuffled) + first.questions.drop(1),
+            draft = PracticeDraft(listOf("B"), uncertain = true)
+        )
+        val rounds = listOf(revision) + f.sessionsA.drop(1) + listOf(
+            PracticeSources.NORMAL, PracticeSources.WRONGBOOK, PracticeSources.RETRY
+        ).map { source ->
+            first.copy(id = "slot-$source", source = source, currentIndex = 0, draft = PracticeDraft())
+        }
+        val answers = f.answersA.map { item ->
+            if (item.answer.sessionId != first.id) item else item.copy(
+                answer = item.answer.copy(userAnswer = item.answer.userAnswer.copy(uncertain = true)),
+                referenceSnapshot = shuffled
+            )
+        }
+        fun source(sessions: List<PracticeSessionRecord>) = MemorySource(
+            listOf(f.source.headers.first().copy(pdfAvailable = false, sessionCount = sessions.size)),
+            mapOf("lib-a" to f.questionsA), mapOf("lib-a" to sessions), mapOf("lib-a" to answers), emptyMap()
+        )
+        val bytes = export(source(rounds))
+        val bundle = BackupReader().read(ByteArrayInputStream(bytes))
+        assertTrue(bundle.manifest.extendedPractice)
+        assertEquals(4, org.json.JSONObject(BackupJson.encodeManifest(bundle.manifest)).getInt("formatVersion"))
+        var id = 0
+        val plan = RestorePlanner.plan(bundle, BackupIdFactory { "remap-${id++}" }, 4)
+        assertEquals(4, plan.summary.activeSessions)
+        val restored = plan.libraries.single().sessions.single { it.source == PracticeSources.CUSTOM }
+        assertEquals(revision.draft, restored.draft)
+        assertEquals(listOf("B", "A"), restored.questions.first().optionOrder)
+        val recorded = bundle.libraries.single().answers.first()
+        assertTrue(recorded.answer.userAnswer.uncertain)
+        assertEquals(recorded.referenceSnapshot, shuffled)
+        val duplicate = rounds + rounds.last().copy(id = "collision")
+        assertEquals(BackupError.BAD_FIELD, (runCatching { export(source(duplicate)) }.exceptionOrNull() as BackupException).error)
+        val corrupt = revision.copy(questions = listOf(shuffled.copy(optionOrder = listOf("B", "B"))) + first.questions.drop(1))
+        assertEquals(BackupError.BAD_FIELD, (runCatching {
+            export(source(listOf(corrupt) + rounds.drop(1)))
+        }.exceptionOrNull() as BackupException).error)
     }
 
     private fun readZip(bytes: ByteArray): List<Pair<String, ByteArray>> {

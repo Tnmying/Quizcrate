@@ -19,8 +19,7 @@ class PracticeStatsRepository(
 
     suspend fun libraryReport(libraryId: String): PracticeLibraryReport {
         val questions = libraryStore.questions(libraryId)
-        val snapshot = practiceStore.libraryStatsSnapshot(libraryId)
-        return PracticeStatsCalculator.report(questions, snapshot.history, snapshot.rounds)
+        return practiceStore.report(libraryId, questions)
     }
 
     suspend fun questionHistory(libraryId: String, questionId: String): PracticeQuestionHistory {

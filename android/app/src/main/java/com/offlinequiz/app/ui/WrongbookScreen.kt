@@ -20,7 +20,6 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.lazy.rememberLazyListState
-import com.offlinequiz.app.ui.MotionAlertDialog as AlertDialog
 import com.offlinequiz.app.ui.WarmButton as Button
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.ExperimentalMaterial3Api
@@ -46,7 +45,6 @@ import androidx.compose.ui.unit.dp
 import androidx.lifecycle.viewmodel.compose.viewModel
 import com.offlinequiz.app.model.PracticeModes
 import com.offlinequiz.app.model.PracticeQuestionStats
-import com.offlinequiz.app.model.PracticeSources
 import com.offlinequiz.app.model.PracticeState
 import com.offlinequiz.app.model.QuestionTypes
 import com.offlinequiz.app.viewmodel.ActivePracticeState
@@ -71,14 +69,10 @@ fun WrongbookScreen(
     var query by rememberSaveable { mutableStateOf("") }
     val keyword = query.trim()
     val visible = viewModel.visible
-    val matches = remember(visible, keyword) {
-        visible.filter { stats ->
-            stats.stem.contains(keyword, ignoreCase = true) ||
-                stats.optionTexts.any { it.contains(keyword, ignoreCase = true) }
-        }
-    }
+    val matches = remember(visible, keyword) { viewModel.matching(keyword) }
+    val available = remember(matches) { matches.count { it.practicable } }
     var savedFilter by rememberSaveable { mutableStateOf(viewModel.filter.name) }
-    LaunchedEffect(libraryId) {
+    LaunchedEffect(libraryId, practiceDay()) {
         viewModel.selectFilter(WrongbookFilter.valueOf(savedFilter))
         viewModel.load(libraryId)
     }
@@ -106,7 +100,7 @@ fun WrongbookScreen(
         }
     }
 
-    val rePracticeEnabled = viewModel.duePracticableCount > 0 && !viewModel.starting &&
+    val rePracticeEnabled = available > 0 && !viewModel.starting && !viewModel.loading &&
         viewModel.activePracticeState != ActivePracticeState.LOADING &&
         viewModel.activePracticeState != ActivePracticeState.FAILED
 
@@ -117,7 +111,16 @@ fun WrongbookScreen(
                 query = it
                 list.requestScrollToItem(0)
             }) {
-                Text(libraryName?.let { "$it · 错题" } ?: "错题本", maxLines = 1, overflow = androidx.compose.ui.text.style.TextOverflow.Ellipsis)
+                if (keyword.isEmpty()) {
+                    Text(libraryName?.let { "$it · 错题" } ?: "错题本", maxLines = 1,
+                        overflow = androidx.compose.ui.text.style.TextOverflow.Ellipsis)
+                } else {
+                    Row(verticalAlignment = Alignment.CenterVertically) {
+                        Text("“$keyword” · ${matches.size} 题", modifier = Modifier.weight(1f),
+                            maxLines = 1, overflow = androidx.compose.ui.text.style.TextOverflow.Ellipsis)
+                        TextButton(onClick = { query = ""; list.requestScrollToItem(0) }) { Text("清除") }
+                    }
+                }
             }
         },
         snackbarHost = { SnackbarHost(snackbar) }
@@ -158,265 +161,135 @@ fun WrongbookScreen(
                 CircularProgressIndicator()
             }
             else -> Column(Modifier.fillMaxSize().padding(padding)) {
-
-                    Row(Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()).padding(horizontal = 16.dp), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                        GlassFilterButton(
-                            selected = viewModel.filter == WrongbookFilter.DUE,
-                            onClick = { selectFilter(WrongbookFilter.DUE) },
-                            label = { Text("待复习 ${viewModel.due.size}") }
-                        )
-                        GlassFilterButton(
-                            selected = viewModel.filter == WrongbookFilter.ALL,
-                            onClick = { selectFilter(WrongbookFilter.ALL) },
-                            label = { Text("全部历史错题 ${viewModel.wrongbook.size}") }
-                        )
+                Row(Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()).padding(horizontal = 16.dp),
+                    horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    listOf(
+                        WrongbookFilter.TODAY to "今日 ${viewModel.today.size}",
+                        WrongbookFilter.DUE to "待改正 ${viewModel.due.size}",
+                        WrongbookFilter.ALL to "曾答错 ${viewModel.wrongbook.size}"
+                    ).forEach { (filter, label) ->
+                        GlassFilterButton(viewModel.filter == filter, { selectFilter(filter) }) { Text(label) }
                     }
-                
-                    GlassPanel(Modifier.padding(horizontal = 16.dp, vertical = 8.dp)) {
-                        Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                            Text(
-                                "错题重练",
-                                style = MaterialTheme.typography.titleMedium,
-                                fontWeight = FontWeight.Bold
-                            )
-                            Text(
-                                "只练当前待复习且可练习的题目；开始时固定题目与顺序，之后题库修改不影响这一轮。",
-                                style = MaterialTheme.typography.bodySmall
-                            )
-                            ActivePracticeStatus(
-                                state = viewModel.activePracticeState,
-                                activeLabel = viewModel.activePractice?.let { summary ->
-                                    "现有未完成：${PracticeSources.label(summary.source)} · " +
-                                        "${PracticeModes.label(summary.mode)} · ${summary.progressLabel}"
-                                },
-                                onRetry = viewModel::retryActivePractice
-                            )
-                            Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                                GlassActionButton(
-                                    modifier = Modifier.weight(1f),
-                                    onClick = { viewModel.startPractice(PracticeModes.SEQUENTIAL) },
-                                    enabled = rePracticeEnabled
-                                ) { ActionLabel(AppIcons.Sequential, "顺序重练") }
-                                GlassActionButton(
-                                    modifier = Modifier.weight(1f),
-                                    onClick = { viewModel.startPractice(PracticeModes.RANDOM) },
-                                    enabled = rePracticeEnabled
-                                ) { ActionLabel(AppIcons.Random, "随机重练") }
+                }
+                if (viewModel.practiceLoadFailed) {
+                    TextButton(onClick = viewModel::retryActivePractice) { Text("未能读取进度，点此重试") }
+                }
+                viewModel.activePractice?.let { active ->
+                    GlassActionButton(
+                        onClick = { if (viewModel.tryLeaveScreen()) onOpenPractice(active.id, null) },
+                        enabled = !viewModel.starting,
+                        modifier = Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 4.dp)
+                    ) { ActionLabel(AppIcons.Play, "继续复习 · ${active.progressLabel}") }
+                }
+                if (available > 0) {
+                    Row(Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 6.dp),
+                        horizontalArrangement = Arrangement.spacedBy(4.dp),
+                        verticalAlignment = Alignment.CenterVertically) {
+                        Button(onClick = { viewModel.startPractice(PracticeModes.SMART, keyword) },
+                            enabled = rePracticeEnabled, modifier = Modifier.weight(1f)) {
+                            Text("智能复习 $available 题")
+                        }
+                        listOf(PracticeModes.SEQUENTIAL, PracticeModes.RANDOM).forEach { mode ->
+                            TextButton(onClick = { viewModel.startPractice(mode, keyword) },
+                                enabled = rePracticeEnabled) { Text(PracticeModes.label(mode)) }
+                        }
+                    }
+                }
+                if (available < matches.size) {
+                    Text("${matches.size - available} 题暂不可练习，点题目去校对",
+                        Modifier.padding(horizontal = 18.dp), style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant)
+                }
+                val showScroller = matches.size >= 12 && (list.canScrollBackward || list.canScrollForward)
+                Row(Modifier.weight(1f).fillMaxWidth().padding(end = if (showScroller) 12.dp else 16.dp)) {
+                    LazyColumn(
+                        state = list, modifier = Modifier.weight(1f).fillMaxHeight(),
+                        contentPadding = PaddingValues(start = 16.dp, top = 8.dp, end = 4.dp, bottom = 24.dp),
+                        verticalArrangement = Arrangement.spacedBy(10.dp)
+                    ) {
+                        if (matches.isEmpty()) item {
+                            val next = report.overview.nextReviewDay?.minus(report.asOfDay)
+                            val hint = when {
+                                keyword.isNotEmpty() -> "没有符合搜索条件的题目"
+                                viewModel.filter == WrongbookFilter.DUE -> "没有待改正的题目"
+                                viewModel.filter == WrongbookFilter.ALL -> "还没有历史错题"
+                                next == 1L -> "今天已完成，明天再来复习"
+                                next != null -> "今天已完成，$next 天后再来复习"
+                                else -> "今天没有需要复习的题目"
                             }
-                            if (viewModel.starting && !viewModel.startingSingleReview) {
-                                    Text(
-                                        if (viewModel.committing) {
-                                            "正在创建新一轮…"
-                                        } else {
-                                            "正在确认现有练习会话…"
-                                        },
-                                        style = MaterialTheme.typography.bodySmall,
-                                        color = MaterialTheme.colorScheme.onSurfaceVariant
-                                    )
-                                }
-                            if (viewModel.due.isEmpty()) {
-                                Text(
-                                    "当前没有待复习的错题。答错的题会保留在“全部历史错题”中。",
-                                    style = MaterialTheme.typography.bodySmall,
-                                    color = MaterialTheme.colorScheme.onSurfaceVariant
-                                )
-                            } else if (viewModel.duePracticableCount == 0) {
-                                Text(
-                                    "待复习题目当前都不可练习（待校对或结构异常），请先去校对。",
-                                    style = MaterialTheme.typography.bodySmall,
-                                    color = MaterialTheme.colorScheme.error
-                                )
-                                val target = viewModel.firstUnpracticableId
-                                    ?: viewModel.due.firstOrNull { !it.practicable }?.questionId
-                                target?.let { id ->
-                                    TextButton(onClick = {
-                                        if (viewModel.tryLeaveScreen()) onEditQuestion(id)
-                                    }) { Text("去校对题目") }
+                            GlassCard {
+                                Text(hint, style = MaterialTheme.typography.titleMedium)
+                                if (keyword.isEmpty() && viewModel.filter == WrongbookFilter.TODAY) {
+                                    Text("答错、看过答案或标为不确定的题，会根据之后的作答表现安排复习。",
+                                        style = MaterialTheme.typography.bodyMedium,
+                                        color = MaterialTheme.colorScheme.onSurfaceVariant)
                                 }
                             }
                         }
+                        items(matches, key = { it.questionId }) { stats ->
+                            WrongbookRow(
+                                stats, report.asOfDay, !viewModel.committing && !viewModel.starting,
+                                onOpenHistory = {
+                                    if (viewModel.tryLeaveScreen()) onOpenHistory(stats.questionId)
+                                },
+                                onReview = {
+                                    if (stats.practicable) viewModel.reviewQuestion(stats.questionId)
+                                    else if (viewModel.tryLeaveScreen()) onEditQuestion(stats.questionId)
+                                }
+                            )
+                        }
                     }
-                
-            Row(Modifier.weight(1f).fillMaxWidth().padding(end = 12.dp)) {
-            LazyColumn(
-                state = list,
-                modifier = Modifier.weight(1f).fillMaxHeight(),
-                contentPadding = PaddingValues(start = 16.dp, top = 8.dp, end = 4.dp, bottom = 24.dp),
-                verticalArrangement = Arrangement.spacedBy(10.dp)
-            ) {
-
-
-
-
-
-
-                if (matches.isEmpty()) {
-                    item {
-                        Text(
-                            if (keyword.isNotEmpty()) {
-                                "没有找到匹配的错题"
-                            } else if (viewModel.filter == WrongbookFilter.DUE) {
-                                "没有待复习的错题。"
-                            } else {
-                                "还没有历史错题；先做几道练习吧。"
-                            },
-                            style = MaterialTheme.typography.bodyMedium,
-                            color = MaterialTheme.colorScheme.onSurfaceVariant,
-                            modifier = Modifier.padding(vertical = 20.dp)
-                        )
-                    }
-                } else {
-                    items(matches, key = { it.questionId }) { stats ->
-                        WrongbookRow(
-                            stats = stats,
-                            actionsEnabled = !viewModel.committing && !viewModel.starting,
-                            onOpenHistory = {
-                                if (viewModel.tryLeaveScreen()) onOpenHistory(stats.questionId)
-                            },
-                            onReview = { viewModel.reviewQuestion(stats.questionId) }
-                        )
-                    }
+                    if (showScroller) QuestionFastScroller(count = matches.size, list = list)
                 }
-            }
-            if (matches.isNotEmpty()) {
-                QuestionFastScroller(count = matches.size, list = list)
-            }
-            }
             }
         }
     }
 
     viewModel.pendingStartMode?.let { mode ->
         val active = viewModel.activePractice
-        AlertDialog(
-            onDismissRequest = viewModel::cancelPendingStart,
-            title = { Text(if (active != null) "已有未完成的练习" else "练习会话已变化") },
-            text = {
-                val current = active?.let {
-                    "现有会话：${PracticeSources.label(it.source)} · ${PracticeModes.label(it.mode)} · " +
-                        it.progressLabel
-                } ?: if (viewModel.starting) "正在读取现有会话…" else "原有练习会话已结束。"
-                val status = when {
-                    viewModel.committing -> "\n\n正在创建新一轮…完成前不能取消。"
-                    viewModel.starting -> "\n\n正在确认现有练习会话…此时取消会作废本次确认。"
-                    else -> ""
-                }
-                Text(
-                    "$current\n\n开始“${PracticeModes.label(mode)}错题重练”会新建一轮，当前会话与已作答历史保留，" +
-                        "但不再从“继续练习”进入。未经确认不会替换现有会话。$status"
-                )
-            },
-            confirmButton = {
-                Row(horizontalArrangement = Arrangement.spacedBy(4.dp)) {
-                    TextButton(
-                        onClick = { viewModel.confirmStartPractice() },
-                        enabled = !viewModel.starting && !viewModel.committing
-                    ) { Text("确认开始新一轮") }
-                }
-            },
-            dismissButton = {
-                TextButton(
-                    onClick = viewModel::cancelPendingStart,
-                    enabled = !viewModel.committing
-                ) { Text("取消") }
-            }
+        val current = active?.let { "上次练到${it.progressLabel}。" } ?: "之前的复习已结束。"
+        RoundReplaceDialog(
+            title = if (active != null) "重新开始复习？" else "复习进度已变化",
+            detail = "${current}开始${PracticeModes.label(mode)}复习将替换这轮进度，保留已提交的记录。其他练习可继续。",
+            enabled = !viewModel.starting && !viewModel.committing,
+            dismiss = viewModel::cancelPendingStart,
+            confirm = viewModel::confirmStartPractice
         )
-    }
-
-    if (viewModel.committing && !viewModel.startingSingleReview) {
-        // Modal wait: covers every touch target (row history/review, top bar, filters) so no
-        // navigation callback can slip through while the session write is in flight.
-        AlertDialog(
-            onDismissRequest = viewModel::notifyCommitInProgress,
-            title = { Text("正在创建新一轮") },
-            text = { Text("正在写入练习会话，完成前不能取消或离开。") },
-            confirmButton = {}
-        )
-    }
-}
-
-@Composable
-private fun ActivePracticeStatus(
-    state: ActivePracticeState,
-    activeLabel: String?,
-    onRetry: () -> Unit
-) {
-    when (state) {
-        ActivePracticeState.LOADING -> Text(
-            "正在确认现有练习会话…（确认前不能开始新一轮）",
-            style = MaterialTheme.typography.bodySmall,
-            color = MaterialTheme.colorScheme.onSurfaceVariant
-        )
-        ActivePracticeState.FAILED -> Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
-            Text(
-                "未能确认现有练习会话，确认前不能开始新一轮。",
-                style = MaterialTheme.typography.bodySmall,
-                color = MaterialTheme.colorScheme.error
-            )
-            TextButton(onClick = onRetry) { Text("重试确认会话") }
-        }
-        ActivePracticeState.PRESENT -> Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
-            Text(
-                activeLabel ?: "现有未完成练习",
-                style = MaterialTheme.typography.bodySmall,
-                color = MaterialTheme.colorScheme.error
-            )
-        }
-        ActivePracticeState.NONE -> Unit
     }
 }
 
 @Composable
 private fun WrongbookRow(
     stats: PracticeQuestionStats,
+    today: Long,
     actionsEnabled: Boolean,
     onOpenHistory: () -> Unit,
     onReview: () -> Unit
 ) {
     GlassPanel {
-        Column(Modifier.clickable(enabled = actionsEnabled, onClick = onReview).padding(14.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
-            Text(
-                "第 ${stats.position + 1} 题 · ${QuestionTypes.label(stats.type)} · 原编号 " +
-                    (stats.originalNumber ?: "—"),
-                style = MaterialTheme.typography.labelLarge,
-                fontWeight = FontWeight.Bold
-            )
-            Text(stats.stemSummary, style = MaterialTheme.typography.bodyMedium, maxLines = 2)
-            val history = "${stats.historicalWrongCount} 次"
-            Text(
-                "历史错误：$history",
-                style = MaterialTheme.typography.bodySmall,
-                color = MaterialTheme.colorScheme.error
-            )
-            Text(
-                "当前状态：${stats.mastery.label}" +
-                    if (stats.contentChanged) "（内容已修改）" else "",
-                style = MaterialTheme.typography.bodySmall,
-                color = if (stats.mastery.isDue) {
-                    MaterialTheme.colorScheme.error
-                } else {
-                    MaterialTheme.colorScheme.onSurfaceVariant
-                }
-            )
-            Text(
-                if (stats.practicable) {
-                    "可练习"
-                } else {
-                    "当前不可练习（待校对或结构异常）"
-                },
-                style = MaterialTheme.typography.bodySmall,
-                color = MaterialTheme.colorScheme.onSurfaceVariant
-            )
-            Text(
-                "最近练习：" + (stats.lastPracticeAt?.let { formatTimestamp(it) } ?: "尚无有效作答"),
-                style = MaterialTheme.typography.bodySmall,
-                color = MaterialTheme.colorScheme.onSurfaceVariant
-            )
-            Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                GlassActionButton(onClick = onOpenHistory, enabled = actionsEnabled, modifier = Modifier.fillMaxWidth()) { ActionLabel(AppIcons.History, "查看历史") }
+        Column(Modifier.clickable(enabled = actionsEnabled, onClick = onReview)
+            .padding(horizontal = 16.dp, vertical = 8.dp)) {
+            Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+                Text("${QuestionTypes.label(stats.type)} · 第 ${stats.originalNumber ?: stats.position + 1} 题",
+                    Modifier.weight(1f), style = MaterialTheme.typography.labelLarge, fontWeight = FontWeight.Bold)
+                TextButton(onClick = onOpenHistory, enabled = actionsEnabled) { Text("历史") }
             }
+            Text(stats.stemSummary, style = MaterialTheme.typography.bodyMedium, maxLines = 2,
+                overflow = androidx.compose.ui.text.style.TextOverflow.Ellipsis)
+            val status = when {
+                !stats.practicable -> "待校对"
+                stats.mastery == com.offlinequiz.app.model.PracticeMastery.DueAfterEdit -> "题目已修改，需重练"
+                else -> stats.review?.label(today) ?: stats.mastery.label
+            }
+            val detail = buildList {
+                if (stats.historicalWrongCount > 0) add("错 ${stats.historicalWrongCount} 次")
+                if (stats.review?.uncertain == true) add("不确定")
+                add(status)
+            }
+            Text(detail.joinToString(" · "), Modifier.padding(vertical = 8.dp),
+                style = MaterialTheme.typography.bodySmall,
+                color = if (stats.mastery.isDue || !stats.practicable) MaterialTheme.colorScheme.error
+                    else MaterialTheme.colorScheme.primary)
         }
     }
 }
-
-// Filters/practice controls are fixed above the question-only scrolling area.

@@ -51,6 +51,13 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.semantics.Role
+import com.offlinequiz.app.data.RetryGroup
+import com.offlinequiz.app.model.displayKey
+import com.offlinequiz.app.model.displayOptions
+import com.offlinequiz.app.model.markingParts
+import androidx.compose.ui.text.SpanStyle
+import androidx.compose.ui.text.buildAnnotatedString
+import androidx.compose.ui.text.withStyle
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
@@ -78,9 +85,11 @@ fun PracticeScreen(
     sessionId: String,
     initialState: PracticeState? = null,
     onBack: () -> Unit,
+    onOpenRetry: (String) -> Unit,
     onCorrectQuestion: (String) -> Unit
 ) {
-    val viewModel: PracticeViewModel = viewModel(key = "practice-$sessionId")
+    // An activity can visit many rounds. Keep just one active set of snapshots in its ViewModel.
+    val viewModel: PracticeViewModel = viewModel()
     LaunchedEffect(sessionId) { viewModel.load(sessionId, initialState) }
     val snackbar = remember { SnackbarHostState() }
 
@@ -91,8 +100,23 @@ fun PracticeScreen(
         }
     }
 
+    LaunchedEffect(viewModel.startedRetry) {
+        viewModel.startedRetry?.let {
+            viewModel.consumeRetry()
+            onOpenRetry(it)
+        }
+    }
+    viewModel.pendingRetry?.let { request ->
+        RoundReplaceDialog(
+            title = "替换之前的重练？",
+            detail = "上次重练到${request.previous.progressLabel}。已提交的记录会保留，其他练习进度不变。",
+            enabled = !viewModel.saving,
+            dismiss = viewModel::cancelRetry,
+            confirm = { viewModel.retryGroup(request.group, confirmed = true) }
+        )
+    }
     var reviewPosition by rememberSaveable(sessionId) { mutableIntStateOf(-1) }
-    val state = viewModel.state ?: initialState
+    val state = viewModel.state?.takeIf { it.session.id == sessionId } ?: initialState
     val session = state?.session
     val livePosition = session?.currentIndex ?: 0
     val reviewing = reviewPosition in 0 until livePosition && session?.phase != PracticePhases.COMPLETED
@@ -113,11 +137,7 @@ fun PracticeScreen(
                 verticalAlignment = Alignment.CenterVertically
             ) {
                 Text(
-                    if (PracticeSources.isWrongbook(session?.source.orEmpty())) {
-                        PracticeSources.label(session?.source.orEmpty())
-                    } else {
-                        "练习"
-                    },
+                    PracticeSources.label(session?.source.orEmpty()),
                     modifier = Modifier.weight(1f),
                     style = MaterialTheme.typography.titleLarge,
                     maxLines = 1,
@@ -198,7 +218,8 @@ fun PracticeScreen(
             }
             else -> {
                 if (state.session.phase == PracticePhases.COMPLETED) {
-                    PracticeResultView(state = state, onBack = onBack, modifier = Modifier.padding(padding))
+                    PracticeResultView(state, onBack, Modifier.padding(padding),
+                        enabled = !viewModel.saving, retry = { viewModel.retryGroup(it) })
                 } else if (reviewing) {
                     val question = state.session.questions[reviewPosition]
                     val answer = state.answers.firstOrNull { it.position == reviewPosition }
@@ -300,20 +321,28 @@ private fun PracticeQuestionView(
             }
         }
         if (showSubmit) {
-            Button(
-                onClick = viewModel::submitAutomatic,
-                enabled = viewModel.canSubmitAutomatic() && !viewModel.exiting,
-                modifier = Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 12.dp)
-                    .heightIn(min = 52.dp)
-            ) {
-                Text(if (viewModel.saving) "保存中…" else "提交答案")
+            val canSubmit = viewModel.canSubmitAutomatic() && !viewModel.exiting
+            Row(Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 10.dp),
+                horizontalArrangement = Arrangement.spacedBy(14.dp), verticalAlignment = Alignment.CenterVertically) {
+                Row(Modifier.heightIn(min = 48.dp).toggleable(viewModel.draft.uncertain, enabled = canSubmit,
+                    role = Role.Checkbox, onValueChange = viewModel::setUncertain),
+                    horizontalArrangement = Arrangement.spacedBy(6.dp), verticalAlignment = Alignment.CenterVertically) {
+                    Checkbox(viewModel.draft.uncertain, onCheckedChange = null, enabled = canSubmit)
+                    Text("不确定", style = MaterialTheme.typography.labelLarge,
+                        color = if (viewModel.draft.uncertain) MaterialTheme.colorScheme.primary
+                            else MaterialTheme.colorScheme.onSurfaceVariant)
+                }
+                Button(onClick = viewModel::submitAutomatic, enabled = canSubmit,
+                    modifier = Modifier.weight(1f).heightIn(min = 52.dp)) {
+                    Text(if (viewModel.saving) "保存中…" else "提交答案")
+                }
             }
         }
     }
 }
 
 @Composable
-private fun PreviousQuestionView(
+internal fun PreviousQuestionView(
     modifier: Modifier,
     question: PracticeQuestionSnapshot,
     answer: PracticeRecordedAnswer?,
@@ -328,12 +357,20 @@ private fun PreviousQuestionView(
     ) {
         Text("第 ${position + 1} / $total 题 · 回看", style = MaterialTheme.typography.titleSmall)
         PracticeQuestionCard(question)
-        question.options.forEach { option -> Text("${option.key}. ${option.text}") }
+        question.displayOptions().forEach { option -> Text("${question.displayKey(option.key)}. ${option.text}") }
         if (answer != null) {
-            Text("作答结果：${answer.resultLabel}")
-            if (answer.result == PracticeResults.INCORRECT || answer.result == PracticeResults.FORGOTTEN) {
-                Text("你的答案：${formatUserAnswer(question, answer)}")
-                Text(if (answer.kind == PracticeAnswerKinds.SELF_ASSESSMENT) "参考内容：" else "正确答案：")
+            val label = if (answer.kind == PracticeAnswerKinds.PEEKED) "已看答案" else answer.resultLabel
+            Text(listOfNotNull(label, if (answer.userAnswer.uncertain) "不确定" else null).joinToString(" · "),
+                style = MaterialTheme.typography.titleSmall)
+            if (answer.kind != PracticeAnswerKinds.SKIPPED) {
+                Text("你的答案 · ${formatUserAnswer(question, answer)}")
+                AnswerHint(question, answer)
+            }
+            if (answer.kind == PracticeAnswerKinds.SKIPPED) {
+                Text("本题未判分，可在本轮结果中补做。", style = MaterialTheme.typography.bodyMedium)
+            } else {
+                Text(if (answer.kind == PracticeAnswerKinds.SELF_ASSESSMENT) "参考内容" else "参考答案",
+                    style = MaterialTheme.typography.labelLarge)
                 ReferenceText(question)
             }
         }
@@ -369,7 +406,7 @@ private fun AnsweringView(
                 style = MaterialTheme.typography.bodySmall,
                 color = MaterialTheme.colorScheme.onSurfaceVariant
             )
-            question.options.forEach { option ->
+            question.displayOptions().forEach { option ->
                 val selected = viewModel.draft.selectedKeys.any {
                     it.equals(option.key, ignoreCase = true)
                 }
@@ -392,7 +429,7 @@ private fun AnsweringView(
                             enabled = enabled
                         )
                     }
-                    Text("${option.key}. ${option.text}")
+                    Text("${question.displayKey(option.key)}. ${option.text}")
                 }
             }
         }
@@ -644,11 +681,7 @@ private fun FeedbackView(
                 color = if (feedback.result == PracticeResults.INCORRECT ||
                     feedback.result == PracticeResults.FORGOTTEN) colors.error else colors.onSurface
             )
-            Text(
-                "本题已提交并锁定，不能重复提交。",
-                style = MaterialTheme.typography.bodySmall,
-                color = MaterialTheme.colorScheme.onSurfaceVariant
-            )
+            AnswerHint(question, feedback)
             Text("你的答案：${formatUserAnswer(question, feedback)}")
             Text(
                 if (feedback.kind == PracticeAnswerKinds.SELF_ASSESSMENT) "参考内容：" else "正确答案："
@@ -656,7 +689,7 @@ private fun FeedbackView(
             ReferenceText(question)
             if (feedback.kind == PracticeAnswerKinds.SELF_ASSESSMENT) {
                 Text(
-                    "记得计入正确，没记住计入错误；结果来源仍保留在历史记录中。",
+                    "自评结果单独记录，后续复习会参考这次表现。",
                     style = MaterialTheme.typography.bodySmall,
                     color = MaterialTheme.colorScheme.onSurfaceVariant
                 )
@@ -673,6 +706,19 @@ private fun FeedbackView(
     ) {
         Text(if (saving) "保存中…" else if (isLast) "完成本轮" else "下一题")
     }
+}
+
+@Composable
+internal fun AnswerHint(question: PracticeQuestionSnapshot, answer: PracticeRecordedAnswer) {
+    val parts = remember(question, answer) { question.markingParts(answer) }
+    if (parts.isEmpty()) return
+    val colors = MaterialTheme.colorScheme
+    Text(buildAnnotatedString {
+        parts.forEachIndexed { index, part ->
+            if (index > 0) append(" · ")
+            withStyle(SpanStyle(color = if (part.correct) colors.secondary else colors.error)) { append(part.text) }
+        }
+    }, style = MaterialTheme.typography.titleSmall)
 }
 
 @Composable
@@ -709,9 +755,10 @@ private fun ReferenceText(question: PracticeQuestionSnapshot) {
 }
 
 private fun formatChoiceAnswers(question: PracticeQuestionSnapshot, keys: List<String>): String =
-    keys.joinToString("；") { key ->
+    keys.sortedBy { question.displayKey(it) }.joinToString("、") { key ->
         val option = question.options.firstOrNull { it.key.trim().equals(key.trim(), ignoreCase = true) }
-        option?.text?.takeIf { it.isNotBlank() }?.let { "$key. $it" } ?: key
+        val label = question.displayKey(key)
+        option?.text?.takeIf { it.isNotBlank() }?.let { "$label. $it" } ?: label
     }
 
 private fun formatUserAnswer(
@@ -740,8 +787,16 @@ private fun formatUserAnswer(
 }
 
 @Composable
-private fun PracticeResultView(state: PracticeState, onBack: () -> Unit, modifier: Modifier) {
+private fun PracticeResultView(
+    state: PracticeState,
+    onBack: () -> Unit,
+    modifier: Modifier,
+    enabled: Boolean,
+    retry: (RetryGroup) -> Unit
+) {
     val summary = state.summary
+    var showSheet by rememberSaveable(state.session.id) { mutableIntStateOf(0) }
+    if (showSheet == 1) AnswerSheetDialog(state) { showSheet = 0 }
     Column(
         modifier = modifier
             .fillMaxSize()
@@ -755,26 +810,36 @@ private fun PracticeResultView(state: PracticeState, onBack: () -> Unit, modifie
         Text(if (singleReview) {
             if (summary.totals.correct > 0) "本题已复习" else "本题练习结束"
         } else "本轮完成", style = MaterialTheme.typography.headlineSmall, fontWeight = FontWeight.Bold)
-        if (PracticeSources.isWrongbook(state.session.source)) {
-            Text(PracticeSources.label(state.session.source), style = MaterialTheme.typography.labelLarge)
-        }
-        Text("共 ${summary.total} 题", style = MaterialTheme.typography.titleMedium)
         GlassPanel {
             Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
-                Text("本轮已刷 ${summary.totals.effective} 题")
-                Text("正确 ${summary.totals.correct} · 错误 ${summary.totals.incorrect}")
-                Text("正确率 ${summary.totals.accuracyLabel}")
-                Text("跳过：${summary.skipped}")
-                Text(
-                    if (singleReview) "答对或自评记得即解除待复习；历史错误保留，单题复习不计整库遍数。"
-                    else if (PracticeSources.isWrongbook(state.session.source)) "错题重练不计遍数；跳过不计题量或正确率。"
-                    else "本轮已计为一遍，包含跳过的题；跳过不计题量或正确率。",
-                    style = MaterialTheme.typography.bodySmall
-                )
+                Text("正确率 ${summary.totals.accuracyLabel}", style = MaterialTheme.typography.titleMedium)
+                Text("正确 ${summary.totals.correct} · 错误 ${summary.totals.incorrect} · 跳过 ${summary.skipped}")
+                val uncertain = state.answers.count { it.result == PracticeResults.CORRECT && it.userAnswer.uncertain }
+                val note = when {
+                    uncertain > 0 -> "$uncertain 题答对但不确定，已纳入复习安排。"
+                    singleReview && summary.skipped > 0 -> "跳过不会改变复习进度。"
+                    summary.totals.incorrect > 0 -> "错题会按之后的作答表现安排复习。"
+                    singleReview || state.session.source == PracticeSources.WRONGBOOK -> "已按作答表现更新复习安排。"
+                    summary.skipped > 0 -> "跳过的题不计入正确率。"
+                    state.session.source == PracticeSources.NORMAL -> "本轮已计入整库练习遍数。"
+                    else -> "本轮已记录，不计入整库练习遍数。"
+                }
+                Text(note, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
             }
         }
-        Button(onClick = onBack, modifier = Modifier.fillMaxWidth()) {
-            Text("返回上一页")
+        GlassActionButton(onClick = { showSheet = 1 }, modifier = Modifier.fillMaxWidth(), enabled = enabled) {
+            Text(if (singleReview) "回看本题" else "答题卡 · 共 ${summary.total} 题")
+        }
+        if (summary.totals.incorrect > 0 || summary.skipped > 0) {
+            Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                if (summary.totals.incorrect > 0) GlassActionButton(onClick = { retry(RetryGroup.MISTAKES) },
+                    enabled = enabled, modifier = Modifier.weight(1f)) { Text("重练错题 ${summary.totals.incorrect}") }
+                if (summary.skipped > 0) GlassActionButton(onClick = { retry(RetryGroup.SKIPPED) },
+                    enabled = enabled, modifier = Modifier.weight(1f)) { Text("补做跳过题 ${summary.skipped}") }
+            }
+        }
+        Button(onClick = onBack, enabled = enabled, modifier = Modifier.fillMaxWidth()) {
+            Text(if (enabled) "返回上一页" else "正在准备练习…")
         }
     }
 }

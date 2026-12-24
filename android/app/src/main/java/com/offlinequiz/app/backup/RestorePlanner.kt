@@ -111,7 +111,7 @@ object RestorePlanner {
             sessionTotal += sessions.size
             answerTotal += answers.size
             pendingReview += questions.count(QuestionReview::needsAttention)
-            if (pdf != null) pdfIncluded += 1 else if (library.sourceText == null) pdfMissing += 1
+            if (pdf != null) pdfIncluded += 1 else if (library.sourcePageCount > 0 || library.sourceText == null) pdfMissing += 1
 
             RestoreLibrary(
                 library = library,

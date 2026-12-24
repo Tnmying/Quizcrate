@@ -9,11 +9,24 @@ import org.json.JSONObject
 /** JSON documents for practice snapshots and drafts. org.json is supplied by Android/tests. */
 object PracticeJson {
 
-    fun encodeQuestions(questions: List<PracticeQuestionSnapshot>): String {
-        val array = JSONArray()
-        for (question in questions) array.put(encodeQuestionObject(question))
-        return array.toString()
-    }
+    // Emit one object at a time. The backup stores a round on an 8 MiB line, and each
+    // submitted answer needs one question in its own SQLite row, even for a long round.
+    fun encodeQuestions(questions: List<PracticeQuestionSnapshot>, checkSize: Boolean = false): String =
+        buildString {
+            var bytes = 2
+            append('[')
+            for (question in questions) {
+                val json = encodeQuestionObject(question).toString()
+                if (checkSize) {
+                    val size = json.toByteArray().size
+                    bytes += size + 1
+                    if (size > 1792 * 1024 || bytes > 7 * 1024 * 1024) throw RoundTooLarge()
+                }
+                if (length > 1) append(',')
+                append(json)
+            }
+            append(']')
+        }
 
     fun decodeQuestions(raw: String?): List<PracticeQuestionSnapshot> = safe(raw, emptyList()) { text ->
         val array = JSONArray(text)
@@ -29,6 +42,7 @@ object PracticeJson {
         item.put("blankAnswers", JSONArray(draft.blankAnswers))
         item.put("text", draft.text)
         item.put("referenceRevealed", draft.referenceRevealed)
+        if (draft.uncertain) item.put("uncertain", true)
         return item.toString()
     }
 
@@ -38,7 +52,8 @@ object PracticeJson {
             selectedKeys = decodeStringArray(item.optJSONArray("selectedKeys")),
             blankAnswers = decodeStringArray(item.optJSONArray("blankAnswers")),
             text = item.optString("text", ""),
-            referenceRevealed = item.optBoolean("referenceRevealed", false)
+            referenceRevealed = item.optBoolean("referenceRevealed", false),
+            uncertain = item.optBoolean("uncertain", false)
         )
     }
 
@@ -47,6 +62,7 @@ object PracticeJson {
         item.put("selectedKeys", JSONArray(answer.selectedKeys))
         item.put("blankAnswers", JSONArray(answer.blankAnswers))
         item.put("text", answer.text)
+        if (answer.uncertain) item.put("uncertain", true)
         return item.toString()
     }
 
@@ -55,7 +71,8 @@ object PracticeJson {
         PracticeUserAnswer(
             selectedKeys = decodeStringArray(item.optJSONArray("selectedKeys")),
             blankAnswers = decodeStringArray(item.optJSONArray("blankAnswers")),
-            text = item.optString("text", "")
+            text = item.optString("text", ""),
+            uncertain = item.optBoolean("uncertain", false)
         )
     }
 
@@ -68,6 +85,7 @@ object PracticeJson {
         question.originalNumber?.let { item.put("originalNumber", it) }
         item.put("stem", question.stem)
         item.put("optionsJson", QuizJson.encodeOptions(question.options))
+        if (question.optionOrder.isNotEmpty()) item.put("optionOrder", JSONArray(question.optionOrder))
         item.put("answersJson", QuizJson.encodeStrings(question.answers))
         item.put("acceptableAnswersJson", QuizJson.encodeStringLists(question.acceptableAnswers))
         question.referenceAnswer?.let { item.put("referenceAnswer", it) }
@@ -84,6 +102,7 @@ object PracticeJson {
             originalNumber = nullableString(item, "originalNumber"),
             stem = item.optString("stem", ""),
             options = QuizJson.decodeOptions(item.optString("optionsJson", "[]")),
+            optionOrder = decodeStringArray(item.optJSONArray("optionOrder")),
             answers = QuizJson.decodeStrings(item.optString("answersJson", "[]")),
             acceptableAnswers = QuizJson.decodeStringLists(item.optString("acceptableAnswersJson", "[]")),
             referenceAnswer = nullableString(item, "referenceAnswer"),

@@ -2,6 +2,8 @@ package com.offlinequiz.app.backup
 
 import com.offlinequiz.app.data.QuizJson
 import com.offlinequiz.app.model.LibraryRecord
+import com.offlinequiz.app.model.PageArea
+import com.offlinequiz.app.model.SourceLineRef
 import com.offlinequiz.app.model.PracticeDraft
 import com.offlinequiz.app.model.PracticeQuestionSnapshot
 import com.offlinequiz.app.model.PracticeRecordedAnswer
@@ -22,9 +24,11 @@ import org.json.JSONObject
 object BackupJson {
 
     fun encodeManifest(manifest: BackupManifest): String {
+        // Use the oldest compatible reader. Versions before 4 can silently lose uncertainty/order.
+        val mixed = manifest.libraries.any { it.hasSourceText && it.record.sourcePageCount > 0 }
         val root = JSONObject()
             .put("format", BACKUP_FORMAT_NAME)
-            .put("formatVersion", BACKUP_FORMAT_VERSION)
+            .put("formatVersion", if (manifest.extendedPractice) BACKUP_FORMAT_VERSION else if (mixed) 3 else 2)
             .put("createdAt", manifest.createdAt)
             .put("databaseVersion", manifest.databaseVersion)
         val libraries = JSONArray()
@@ -160,7 +164,8 @@ object BackupJson {
         if (metas.map { it.record.id }.toSet().size != metas.size) {
             fail(BackupError.DUPLICATE_ID, "备份中存在重复的题库标识")
         }
-        if (metas.any { it.hasSourceText && (it.pdf != null || it.record.sourcePageCount != 0) }) {
+        if (metas.any { it.hasSourceText && (if (version < 3) it.pdf != null || it.record.sourcePageCount != 0
+                else it.pdf != null && it.record.sourcePageCount == 0) }) {
             fail(BackupError.BAD_MANIFEST, "文字来源与 PDF 来源冲突")
         }
 
@@ -205,7 +210,7 @@ object BackupJson {
             BackupEntryRef(path, kind, ordinal, recordCount)
         }
         validateEntrySet(metas, entries)
-        BackupManifest(createdAt, databaseVersion, metas, entries)
+        BackupManifest(createdAt, databaseVersion, metas, entries, extendedPractice = version >= 4)
     }
 
     fun encodeQuestion(question: StoredQuestion): JSONObject = JSONObject()
@@ -224,7 +229,15 @@ object BackupJson {
         .put("answers", JSONArray(question.answers))
         .put("acceptableAnswersJson", QuizJson.encodeStringLists(question.acceptableAnswers))
         .put("sourcePages", JSONArray(question.sourcePages))
-        .put("sourceLinesJson", QuizJson.encodeSourceLines(question.sourceLines))
+        // Older readers compare the nested JSON byte for byte, but ignore optional top-level fields.
+        .put("sourceLinesJson", QuizJson.encodeLineNumbers(question.sourceLines))
+        .apply {
+            if (question.sourceLines.any { it.area != null }) {
+                val marks = JSONObject()
+                question.sourceLines.forEachIndexed { i, ref -> ref.area?.let { marks.put(i.toString(), it.encode()) } }
+                put("sourceMarks", marks)
+            }
+        }
         .put("blanksJson", QuizJson.encodeBlanks(question.blanks))
         .put("learningBlankCount", question.learningBlankCount)
         .put("originalReviewReasons", JSONArray(question.originalReviewReasons))
@@ -268,9 +281,9 @@ object BackupJson {
             sourceLines = nested(
                 obj.str("sourceLinesJson", limits.maxStringBytes),
                 QuizJson::decodeSourceLines,
-                QuizJson::encodeSourceLines,
+                QuizJson::encodeLineNumbers,
                 "sourceLinesJson"
-            ),
+            ).let { readMarks(obj, it) },
             blanks = nested(
                 obj.str("blanksJson", limits.maxStringBytes),
                 QuizJson::decodeBlanks,
@@ -307,6 +320,7 @@ object BackupJson {
         .put("originalNumber", snapshot.originalNumber ?: JSONObject.NULL)
         .put("stem", snapshot.stem)
         .put("optionsJson", QuizJson.encodeOptions(snapshot.options))
+        .apply { if (snapshot.optionOrder.isNotEmpty()) put("optionOrder", JSONArray(snapshot.optionOrder)) }
         .put("answers", JSONArray(snapshot.answers))
         .put("acceptableAnswersJson", QuizJson.encodeStringLists(snapshot.acceptableAnswers))
         .put("referenceAnswer", snapshot.referenceAnswer ?: JSONObject.NULL)
@@ -317,6 +331,7 @@ object BackupJson {
             questionId = obj.str("questionId", 128),
             libraryId = obj.str("libraryId", 128),
             position = obj.nonNegativeInt("position"),
+            optionOrder = if (obj.has("optionOrder")) obj.strings("optionOrder", limits) else emptyList(),
             type = obj.str("type", 64),
             originalNumber = obj.strOrNull("originalNumber", limits.maxStringBytes),
             stem = obj.str("stem", limits.maxStringBytes),
@@ -417,23 +432,27 @@ object BackupJson {
         .put("blankAnswers", JSONArray(draft.blankAnswers))
         .put("text", draft.text)
         .put("referenceRevealed", draft.referenceRevealed)
+        .apply { if (draft.uncertain) put("uncertain", true) }
 
     fun decodeDraft(obj: JSONObject, limits: BackupLimits): PracticeDraft = PracticeDraft(
         selectedKeys = obj.strings("selectedKeys", limits),
         blankAnswers = obj.strings("blankAnswers", limits),
         text = obj.str("text", limits.maxStringBytes),
-        referenceRevealed = obj.bool("referenceRevealed")
+        referenceRevealed = obj.bool("referenceRevealed"),
+        uncertain = obj.has("uncertain") && obj.bool("uncertain")
     )
 
     fun encodeUserAnswer(answer: PracticeUserAnswer): JSONObject = JSONObject()
         .put("selectedKeys", JSONArray(answer.selectedKeys))
         .put("blankAnswers", JSONArray(answer.blankAnswers))
         .put("text", answer.text)
+        .apply { if (answer.uncertain) put("uncertain", true) }
 
     fun decodeUserAnswer(obj: JSONObject, limits: BackupLimits): PracticeUserAnswer = PracticeUserAnswer(
         selectedKeys = obj.strings("selectedKeys", limits),
         blankAnswers = obj.strings("blankAnswers", limits),
-        text = obj.str("text", limits.maxStringBytes)
+        text = obj.str("text", limits.maxStringBytes),
+        uncertain = obj.has("uncertain") && obj.bool("uncertain")
     )
 
     fun isSafeEntryPath(path: String): Boolean {
@@ -442,6 +461,21 @@ object BackupJson {
         if (path.contains('\\') || path.contains(':')) return false
         val parts = path.split('/')
         return parts.isNotEmpty() && parts.none { it.isEmpty() || it == "." || it == ".." }
+    }
+
+    private fun readMarks(obj: JSONObject, lines: List<SourceLineRef>): List<SourceLineRef> {
+        if (!obj.has("sourceMarks")) return lines
+        val marks = obj.optJSONObject("sourceMarks") ?: fail(BackupError.BAD_FIELD, "来源标记格式无效")
+        val result = lines.toMutableList()
+        for (key in marks.keys()) {
+            val index = key.toIntOrNull() ?: fail(BackupError.BAD_INDEX, "来源标记索引无效")
+            if (key != index.toString() || index !in lines.indices || lines[index].page <= 0) {
+                fail(BackupError.BAD_INDEX, "来源标记找不到对应页")
+            }
+            val area = PageArea.decode(marks.str(key, 96)) ?: fail(BackupError.BAD_FIELD, "来源标记超出页面")
+            result[index] = lines[index].copy(area = area)
+        }
+        return result
     }
 
     private fun validateEntrySet(metas: List<BackupLibraryMeta>, entries: List<BackupEntryRef>) {

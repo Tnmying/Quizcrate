@@ -2,20 +2,26 @@ package com.offlinequiz.app
 
 import android.graphics.Path
 import android.graphics.PointF
+import android.graphics.RectF
+import com.offlinequiz.app.importing.PlainLayout
+import com.offlinequiz.app.importing.QuestionDocument
+import com.offlinequiz.app.importing.ScanPage
+import com.offlinequiz.app.importing.ScanWord
 import com.tom_roush.pdfbox.contentstream.PDFGraphicsStreamEngine
 import com.tom_roush.pdfbox.cos.COSName
 import com.tom_roush.pdfbox.pdmodel.PDDocument
 import com.tom_roush.pdfbox.pdmodel.PDPage
-import com.tom_roush.pdfbox.pdmodel.common.PDRectangle
 import com.tom_roush.pdfbox.pdmodel.graphics.image.PDImage
 import com.tom_roush.pdfbox.text.PDFTextStripper
 import com.tom_roush.pdfbox.text.TextPosition
-import java.io.IOException
 import java.util.Locale
+import java.util.concurrent.CancellationException
 import kotlin.math.abs
 import kotlin.math.hypot
 import kotlin.math.min
 import pdfprobe.Model
+import pdfprobe.AnswerTableParser
+import pdfprobe.PageLayout
 
 /**
  * Android-side extractor. The pure Model/QuestionParser rules are shared with the
@@ -23,13 +29,20 @@ import pdfprobe.Model
  */
 object AndroidPdfExtractor {
 
-    fun extract(document: PDDocument): Model.Geometry {
-        val geometry = Model.Geometry()
-        var globalIndex = 0
+    private val answerWithValue = Regex("""(?:答案|(?i:answer))\s*[:：]\s*\S""")
+    private val answerHeading = Regex("""^(?:参考|正确|标准)?答案(?:表)?[：:]?$""")
+    private val choices = Regex("""[AＡ][.．、:：)）].*[BＢ][.．、:：)）]""")
 
-        for (pageIndex in 0 until document.numberOfPages) {
+    internal fun extract(document: PDDocument, source: QuestionDocument,
+                         checkCancelled: () -> Unit, recognize: (Int) -> ScanPage) {
+        val geometry = source.geometry
+
+        // One text pass for the whole paper, including original page numbers around blank pages.
+        val collector = GlyphCollector(checkCancelled)
+        collector.getText(document)
+        for ((pageIndex, page) in document.pages.withIndex()) {
+            checkCancelled()
             val pageNo = pageIndex + 1
-            val page = document.getPage(pageIndex)
             val crop = page.cropBox
             val info = Model.PageInfo()
             info.number = pageNo
@@ -37,171 +50,69 @@ object AndroidPdfExtractor {
             info.height = crop.height
             info.rotation = page.rotation
 
-            val collector = GlyphCollector()
-            collector.startPage = pageNo
-            collector.endPage = pageNo
-            collector.getText(document)
-
-            val glyphs = dedupe(collector.glyphs, geometry)
-            info.glyphCount = glyphs.size
-            geometry.glyphCount += glyphs.size
-            val sortedGlyphs = glyphs.sortedWith(
-                compareBy<Model.Glyph> { it.baseline }.thenBy { it.x }
-            )
-
-            val clusters = mutableListOf<MutableList<Model.Glyph>>()
-            var current: MutableList<Model.Glyph>? = null
-            for (glyph in sortedGlyphs) {
-                if (current == null || abs(glyph.baseline - current[0].baseline) > 1.5f) {
-                    current = mutableListOf()
-                    clusters.add(current)
+            val start = geometry.lines.size
+            val underlineStart = geometry.underlines.size
+            PageLayout.addPage(geometry, info, collector.pages.remove(pageNo).orEmpty())
+            val graphics = PageGraphics(page, pageNo, info.height, geometry)
+            graphics.processPage(page)
+            val rows = geometry.lines.subList(start, geometry.lines.size)
+            val native = rows.filterNot { it.footer }.joinToString("") { it.text }
+            // A searchable heading such as “参考答案” alone does not make a scanned table searchable.
+            val sparse = graphics.coverage > .15f && native.length < 80 && rows.none {
+                !it.footer && (PlainLayout.numbered.containsMatchIn(it.text.trim()) || answerWithValue.containsMatchIn(it.text))
+            }
+            val garbled = native.isNotEmpty() && native.count { it == '�' || it in '\uE000'..'\uF8FF' } > native.length / 3
+            val full = native.isBlank() && page.hasContents() || sparse || garbled
+            val blocks = if (full || info.rotation != 0) emptyList() else graphics.isolatedImages(rows)
+            if (full || blocks.isNotEmpty()) {
+                val scan = try {
+                    recognize(pageNo)
+                } catch (e: CancellationException) {
+                    throw e
+                } catch (e: Exception) {
+                    if (full && e is PdfImportException) throw e
+                    source.notice("本页无法识别，请对照原卷核对", page = pageNo)
+                    graphics.markIllustrations()
+                    continue
                 }
-                current.add(glyph)
+                // For a mixed page use only image regions that add questions, keeping the text layer verbatim.
+                val additional = if (full || scan.rotation != 0) emptyList()
+                    else graphics.readBlocks(blocks, rows, scan, info)
+                if (additional.isNotEmpty() || full && (native.isBlank() || garbled ||
+                    scan.words.sumOf { it.result.text.length } > native.length)) {
+                    val keep = if (full) emptyList() else rows.flatMap { it.glyphs }
+                    geometry.glyphCount -= info.glyphCount
+                    geometry.footerLines -= rows.count { it.footer }
+                    rows.clear()
+                    geometry.pages.removeAt(pageIndex)
+                    if (full) {
+                        geometry.underlines.subList(underlineStart, geometry.underlines.size).clear()
+                        source.addScan(pageNo, scan)
+                        continue
+                    }
+                    source.addScan(pageNo, scan.copy(words = additional), info, keep)
+                }
+            } else if (native.isBlank()) {
+                source.notice("这一页没有文字，请核对原卷", page = pageNo)
             }
-            clusters.sortBy { it[0].baseline }
-
-            var lineNo = 0
-            for (cluster in clusters) {
-                cluster.sortBy { it.x }
-                val line = buildLine(pageNo, ++lineNo, globalIndex++, info, cluster)
-                geometry.lines.add(line)
-                if (line.footer) geometry.footerLines++
-            }
-            info.lineCount = lineNo
-            geometry.pages.add(info)
-
-            PageGraphics(page, pageNo, info.height, geometry.underlines).processPage(page)
+            graphics.markIllustrations()
         }
 
         geometry.textChars = geometry.completeText(false).replace(Regex("\\s"), "").length
-        matchUnderlines(geometry)
-        return geometry
+        PageLayout.matchUnderlines(geometry)
     }
 
-    private fun dedupe(input: List<Model.Glyph>, geometry: Model.Geometry): List<Model.Glyph> {
-        val out = mutableListOf<Model.Glyph>()
-        val seen = HashSet<String>()
-        for (glyph in input) {
-            val text = glyph.text ?: continue
-            if (text.trim().isEmpty()) continue
-            val key = "$text|${Math.round(glyph.x * 20.0)}|${Math.round(glyph.baseline * 20.0)}"
-            if (!seen.add(key)) {
-                geometry.duplicateGlyphs++
-                continue
-            }
-            out.add(glyph)
+
+    private class GlyphCollector(private val checkCancelled: () -> Unit) : PDFTextStripper() {
+        val pages = mutableMapOf<Int, MutableList<Model.Glyph>>()
+        private var glyphs = mutableListOf<Model.Glyph>()
+
+        override fun startPage(page: PDPage) {
+            checkCancelled()
+            super.startPage(page)
+            glyphs = mutableListOf()
+            pages[currentPageNo] = glyphs
         }
-        return out
-    }
-
-    private fun buildLine(
-        pageNo: Int,
-        lineNo: Int,
-        globalIndex: Int,
-        info: Model.PageInfo,
-        glyphs: List<Model.Glyph>
-    ): Model.Line {
-        val line = Model.Line()
-        line.page = pageNo
-        line.lineNo = lineNo
-        line.globalIndex = globalIndex
-        line.glyphs.addAll(glyphs)
-        line.x0 = Float.MAX_VALUE
-        line.x1 = -Float.MAX_VALUE
-        line.top = Float.MAX_VALUE
-        line.baseline = -Float.MAX_VALUE
-        line.bottom = -Float.MAX_VALUE
-
-        val text = StringBuilder()
-        var previous: Model.Glyph? = null
-        for (glyph in glyphs) {
-            if (previous != null) {
-                val gap = glyph.x - (previous.x + previous.width)
-                if (gap > 2.0f) text.append(' ')
-            }
-            glyph.textStart = text.length
-            text.append(glyph.text)
-            glyph.textEnd = text.length
-            line.x0 = min(line.x0, glyph.x)
-            line.x1 = maxOf(line.x1, glyph.x + glyph.width)
-            line.top = min(line.top, glyph.baseline - glyph.height)
-            line.baseline = maxOf(line.baseline, glyph.baseline)
-            line.bottom = maxOf(line.bottom, glyph.baseline)
-            line.fontSize = maxOf(line.fontSize, glyph.fontSize)
-            previous = glyph
-        }
-        line.text = text.toString()
-        line.footer = line.baseline > info.height - 100.0f &&
-            line.text.matches(Regex("^\\d{1,3}\\s*/\\s*\\d{1,3}$"))
-        return line
-    }
-
-    private fun matchUnderlines(geometry: Model.Geometry) {
-        for (underline in geometry.underlines) {
-            var best: Model.Line? = null
-            var bestDistance = Float.MAX_VALUE
-            for (line in geometry.lines) {
-                if (line.page != underline.page) continue
-                val distance = abs(underline.y - line.baseline)
-                if (distance < bestDistance &&
-                    underline.y >= line.baseline - 1.5f &&
-                    underline.y <= line.baseline + 6.5f
-                ) {
-                    best = line
-                    bestDistance = distance
-                }
-            }
-            val line = best ?: continue
-
-            val tolerance = maxOf(1.0f, line.fontSize * 0.12f)
-            var start = -1
-            var end = -1
-            for (index in line.glyphs.indices) {
-                val glyph = line.glyphs[index]
-                val center = glyph.x + glyph.width / 2.0f
-                if (center >= underline.x0 - tolerance && center <= underline.x1 + tolerance) {
-                    if (start < 0) start = index
-                    end = index
-                }
-            }
-            if (start < 0) continue
-
-            while (start <= end && isWhitespaceText(line.glyphs[start].text)) start++
-            while (end >= start && isWhitespaceText(line.glyphs[end].text)) end--
-            if (start > end) continue
-
-            val raw = StringBuilder()
-            for (index in start..end) raw.append(line.glyphs[index].text)
-            val clean = raw.toString().trim()
-            if (clean.isEmpty()) continue
-
-            underline.lineGlobal = line.globalIndex
-            underline.glyphStart = start
-            underline.glyphEnd = end
-            underline.rawText = raw.toString()
-            underline.cleanText = clean
-            underline.matched = true
-
-            val first = line.glyphs[start]
-            val last = line.glyphs[end]
-            underline.boundaryPartial =
-                overlapRatio(first, underline.x0, underline.x1) < 0.55f ||
-                    overlapRatio(last, underline.x0, underline.x1) < 0.55f
-        }
-    }
-
-    private fun overlapRatio(glyph: Model.Glyph, x0: Float, x1: Float): Float {
-        val overlap = min(glyph.x + glyph.width, x1) - maxOf(glyph.x, x0)
-        if (overlap <= 0 || glyph.width <= 0) return 0.0f
-        return maxOf(0.0f, min(1.0f, overlap / glyph.width))
-    }
-
-    private fun isWhitespaceText(text: String?): Boolean {
-        return text == null || text.trim().isEmpty()
-    }
-
-    private class GlyphCollector : PDFTextStripper() {
-        val glyphs = mutableListOf<Model.Glyph>()
 
         init {
             sortByPosition = true
@@ -225,9 +136,14 @@ object AndroidPdfExtractor {
         page: PDPage,
         private val pageNo: Int,
         private val pageHeight: Float,
-        private val underlines: MutableList<Model.Underline>
+        private val geometry: Model.Geometry
     ) : PDFGraphicsStreamEngine(page) {
 
+        private val crop = page.cropBox
+        var coverage = 0f
+            private set
+        private val images = mutableListOf<RectF>()
+        private val underlines = geometry.underlines
         private val pathLines = mutableListOf<LineCandidate>()
         private val pathRects = mutableListOf<RectCandidate>()
         private var current: PointF? = null
@@ -243,7 +159,48 @@ object AndroidPdfExtractor {
             subpathStart = current
         }
 
-        override fun drawImage(pdImage: PDImage) {}
+        override fun drawImage(pdImage: PDImage) {
+            val matrix = graphicsState.currentTransformationMatrix
+            val a = matrix.transformPoint(0f, 0f)
+            val b = matrix.transformPoint(1f, 1f)
+            val area = abs(matrix.scaleX * matrix.scaleY - matrix.shearX * matrix.shearY)
+            val portion = area / (crop.width * crop.height).coerceAtLeast(1f)
+            coverage += portion
+            // A page-sized background behind a searchable scan is not an inline illustration.
+            if (portion > .8f) return
+            images += RectF(minOf(a.x, b.x) - crop.lowerLeftX, crop.upperRightY - maxOf(a.y, b.y),
+                maxOf(a.x, b.x) - crop.lowerLeftX, crop.upperRightY - minOf(a.y, b.y))
+        }
+
+        fun isolatedImages(rows: List<Model.Line>) = images.filter { box ->
+            box.width() >= crop.width * .35f && box.width() * box.height() >= crop.width * crop.height * .08f &&
+                rows.none { !it.footer && it.x1 > box.left && it.x0 < box.right &&
+                    (it.top + it.baseline) / 2 in box.top..box.bottom }
+        }
+
+        fun readBlocks(blocks: List<RectF>, rows: List<Model.Line>, scan: ScanPage, page: Model.PageInfo): List<ScanWord> {
+            val accepted = linkedSetOf<ScanWord>()
+            for (box in blocks) {
+                val words = scan.words.filter { box.contains(it.box.x * page.width / scan.width,
+                    it.box.y * page.height / scan.height) }
+                val lines = words.sortedBy { it.box.y }.map { it.result.text }
+                val question = lines.any { PlainLayout.numbered.containsMatchIn(it) } &&
+                    (lines.any(answerWithValue::containsMatchIn) || choices.containsMatchIn(lines.joinToString(" ")))
+                val key = (lines.any(answerHeading::matches) ||
+                    rows.lastOrNull { it.baseline < box.top }?.let { answerHeading.matches(it.text.trim()) } == true) &&
+                    lines.any { AnswerTableParser.parse(it) != null || AnswerTableParser.parseRange(it) != null }
+                if (question || key) {
+                    accepted += words
+                    images.remove(box)
+                }
+            }
+            return accepted.toList()
+        }
+
+        fun markIllustrations() {
+            for (box in images) PageLayout.markImage(geometry, box.left, pageHeight - box.bottom,
+                box.right, pageHeight - box.top)
+        }
 
         override fun clip(windingRule: Path.FillType) {
             // W does not paint; leave the path for a possible following paint operator.

@@ -33,7 +33,8 @@ data class QuizOption(
 
 data class SourceLineRef(
     val page: Int,
-    val line: Int
+    val line: Int,
+    val area: PageArea? = null
 )
 
 data class BlankSegment(
@@ -139,6 +140,8 @@ object QuestionTypes {
     const val SHORT_ANSWER = "short_answer"
     const val UNKNOWN = "unknown"
 
+    internal val editable = listOf(SINGLE_CHOICE, MULTIPLE_CHOICE, TRUE_FALSE, FILL_BLANK, SHORT_ANSWER)
+
     fun label(type: String): String = when (type) {
         SINGLE_CHOICE -> "单选"
         MULTIPLE_CHOICE -> "多选"
@@ -151,6 +154,18 @@ object QuestionTypes {
 
 object ReviewLabels {
     private val labels = mapOf(
+        "structure_invalid" to "题目结构不完整，请检查题型、题干和答案",
+        "missing_media" to "含图片或公式，请对照原文件补全题目",
+        "ocr_uncertain" to "部分文字识别不确定，请核对题目和答案",
+        "answer_source_changed" to "补充答案有变化，已保留手动校对内容，请再确认",
+        "ocr_underline" to "请对照原卷确认下划线标出的答案",
+        "sheet_formula" to "单元格含公式，请核对计算结果",
+        "sheet_layout" to "表头、列数或题型不明确，请对照原行核对",
+        "ambiguous_answer" to "答案有多种解释，请核对选项和原文",
+        "inferred_number" to "原题没有题号，请核对补充答案是否对应",
+        "different_answer_stem" to "补充答案的题号相同、题干不同，已跳过",
+        "answer_after_analysis" to "答案出现在解析中，请确认是否为标准答案",
+        "marked_style" to "答案来自文字样式，请对照原文件确认",
         "no_option_markers" to "未找到选项标记",
         "empty_option" to "选项内容为空",
         "too_few_options" to "选项数量过少",
@@ -192,7 +207,7 @@ object ReviewLabels {
         "numbered_blank_answer_order" to "填空答案编号重复、缺号或顺序异常",
         "answer_variants_need_review" to "原文用反斜线列出了可替换答案，现按任选一种判对",
         "invalid_answer_variants" to "答案分隔符前后有空项，请核对",
-        "choice_type_uncertain" to "已识别选项，但缺少可靠答案，请核对单选或多选及参考答案"
+        "choice_type_uncertain" to "请核对单选或多选，并补充正确答案"
     )
 
     /**

@@ -32,7 +32,7 @@ class QuestionHistoryViewModel(
     )
 
     private var loadJob: Job? = null
-    private var loadingKey: String? = null
+    private var loadingKey: Pair<String, String>? = null
     private var loadGeneration: Long = 0L
     private var requestedLibraryId: String? = null
     private var requestedQuestionId: String? = null
@@ -47,6 +47,10 @@ class QuestionHistoryViewModel(
         private set
 
     fun load(libraryId: String, questionId: String) {
+        if (requestedLibraryId != libraryId || requestedQuestionId != questionId) {
+            history = null
+            error = null
+        }
         requestedLibraryId = libraryId
         requestedQuestionId = questionId
         startLoad(libraryId, questionId)
@@ -59,7 +63,7 @@ class QuestionHistoryViewModel(
     }
 
     private fun startLoad(libraryId: String, questionId: String) {
-        val key = "$libraryId:$questionId"
+        val key = libraryId to questionId
         val running = loadJob
         if (running != null && running.isActive && loadingKey == key) return
         loadJob?.cancel()

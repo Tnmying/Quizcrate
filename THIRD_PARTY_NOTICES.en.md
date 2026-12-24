@@ -2,7 +2,7 @@
 
 [简体中文](THIRD_PARTY_NOTICES.md) | **English**
 
-Reviewed: 2026-11-04, application version 29 / `0.1.0`.
+The original inventory was reviewed on 2026-11-04. The offline OCR dependencies for `main` were added on 2026-12-23.
 
 This document lists dependencies, build tools, examples, and resources. Each component retains its original license. Original Quizcrate code and accompanying documentation use the root [MIT License](LICENSE); third-party code, fonts, and resources retain their own terms.
 
@@ -13,10 +13,12 @@ This document lists dependencies, build tools, examples, and resources. Each com
 | AndroidX Activity, Compose, Lifecycle, Room, Core, and related components | Direct versions in `android/app/build.gradle.kts`; transitive versions in the metadata list below | Apache-2.0; [AndroidX license](https://raw.githubusercontent.com/androidx/androidx/androidx-main/LICENSE.txt) |
 | Kotlin standard library and kotlinx.coroutines | Kotlin 2.2.21; coroutines 1.10.2 | Apache-2.0; [coroutines license](https://raw.githubusercontent.com/Kotlin/kotlinx.coroutines/1.10.2/LICENSE.txt) |
 | PdfBox-Android | `com.tom-roush:pdfbox-android:2.0.27.0`, on-device PDF parsing | The cached Maven POM declares Apache-2.0; [upstream project](https://github.com/TomRoush/PdfBox-Android). Embedded fonts, CMaps, and other resources may carry additional notices |
+| PaddleOCR PP-OCRv6 | Tiny text detector and small recognizer. The ordered labels are extracted at build time. | Apache-2.0. See the [detector](https://huggingface.co/PaddlePaddle/PP-OCRv6_tiny_det_onnx), [recognizer](https://huggingface.co/PaddlePaddle/PP-OCRv6_small_rec_onnx) and [upstream Android guide](https://www.paddleocr.ai/main/version3.x/inference_deployment/cross_platform/android_deployment.html). |
+| ONNX Runtime | `com.microsoft.onnxruntime:onnxruntime-android:1.23.2` for local inference | The APK includes the [MIT license](android/app/src/main/assets/third_party/ONNX-Runtime-1.23.2-LICENSE) and [third-party notices](android/app/src/main/assets/third_party/ONNX-Runtime-1.23.2-ThirdPartyNotices.txt). |
 | Bouncy Castle | `bcprov-jdk15to18`, `bcpkix-jdk15to18`, and `bcutil-jdk15to18` 1.72; PDFBox transitive dependencies | [Version-specific license](docs/licenses/Bouncy-Castle-1.72-LICENSE.html), including upstream copyright and permissive terms |
 | Guava listenablefuture | 1.0; AndroidX transitive dependency | [Guava Apache-2.0 license](https://github.com/google/guava/blob/v26.0/LICENSE). Its cached POM has no direct license field, so upstream verification is recorded separately |
 
-The runtime dependency report was generated with `:app:dependencies --configuration debugRuntimeClasspath --offline`. The [cached POM metadata](docs/licenses/runtime-license-metadata.tsv) lists 111 distinct coordinates, including BOM/constraint references; this is not a count of binaries inside the APK. Four POMs lack direct license fields, as noted above. A missing field does not mean a component is unlicensed.
+The runtime dependency report was generated with `:app:dependencies --configuration debugRuntimeClasspath --offline`. The [cached POM metadata](docs/licenses/runtime-license-metadata.tsv) lists 112 distinct coordinates including BOM and constraint references. Four POMs lack direct license fields, as noted above. A missing field does not mean a component is unlicensed.
 
 The standard Apache 2.0 text is in [Apache-2.0.txt](docs/licenses/Apache-2.0.txt). Component-specific copyright and NOTICE statements still need to be retained; a generic license text does not replace them.
 

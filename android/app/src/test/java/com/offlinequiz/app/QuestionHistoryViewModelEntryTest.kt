@@ -87,6 +87,26 @@ class QuestionHistoryViewModelEntryTest {
     }
 
     @Test
+    fun movingBetweenQuestionsInOneScreenNeverShowsThePreviousAnswer() = statsViewModelTest {
+        val fixture = Fixture()
+        val a = practiceQuestion("a")
+        val b = practiceQuestion("b")
+        fixture.libraryStore.addQuestion(a)
+        fixture.libraryStore.addQuestion(b)
+        fixture.addAnswer(a, 100)
+        fixture.addAnswer(b, 200, result = PracticeResults.CORRECT)
+        val vm = fixture.viewModel()
+        vm.load("lib", "a")
+        advanceUntilIdle()
+        assertEquals("a", vm.history!!.questionId)
+        vm.load("lib", "b")
+        assertFalse(vm.history?.questionId == "a")
+        advanceUntilIdle()
+        assertEquals("b", vm.history!!.records.single().answer.questionId)
+        assertEquals(PracticeResults.CORRECT, vm.history!!.records.single().answer.result)
+    }
+
+    @Test
     fun historyFailureEndsLoadingAndRetrySucceeds() = statsViewModelTest {
         val fixture = Fixture()
         val question = practiceQuestion("q1")

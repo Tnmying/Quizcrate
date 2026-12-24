@@ -21,7 +21,9 @@ fun formatTimestamp(value: Long): String {
     return SimpleDateFormat("yyyy-MM-dd HH:mm", Locale.CHINA).format(Date(value))
 }
 
-fun reviewReasonLabels(codes: List<String>): List<String> = codes.distinct().map { ReviewLabels.label(it) }
+fun reviewReasonLabels(codes: List<String>): List<String> = codes.distinct()
+    .filterNot { it == "no_answer_in_parentheses" && "choice_type_uncertain" in codes }
+    .map { ReviewLabels.label(it) }
 
 @Composable
 fun RenameLibraryDialog(

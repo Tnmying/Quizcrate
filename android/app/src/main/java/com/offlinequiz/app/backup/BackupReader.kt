@@ -76,7 +76,7 @@ class BackupReader(
             val accumulator = accumulators[ref.ordinal]
             when (ref.kind) {
                 BackupEntryKind.TEXT -> {
-                    val bytes = readEntryBytes(zip, minOf(limits.maxEntryBytes, limits.maxStringBytes.toLong(), 512L * 1024))
+                    val bytes = readEntryBytes(zip, limits.sourceTextBytes)
                     budget.add(bytes.size.toLong())
                     accumulator.sourceText = decodeUtf8(bytes)
                 }
@@ -148,7 +148,7 @@ class BackupReader(
         var count = 0
         while (true) {
             checkCancelled()
-            val line = reader.readLine(limits.maxLineBytes) ?: break
+            val line = reader.readLine(limits.maxSessionLineBytes) ?: break
             if (line.isBlank()) throw BackupException(BackupError.BAD_JSON, "练习条目包含空行")
             if (count > ref.recordCount) {
                 throw BackupException(BackupError.BAD_MANIFEST, "练习会话数量超过清单声明")

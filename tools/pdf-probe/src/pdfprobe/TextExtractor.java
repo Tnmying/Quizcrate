@@ -3,7 +3,6 @@ package pdfprobe;
 import java.awt.geom.Point2D;
 import java.io.IOException;
 import java.util.ArrayList;
-import java.util.Comparator;
 import java.util.HashSet;
 import java.util.List;
 import java.util.Set;
@@ -22,11 +21,12 @@ public final class TextExtractor {
 
     public static Model.Geometry extract(PDDocument doc) throws IOException {
         Model.Geometry geometry = new Model.Geometry();
-        int globalIndex = 0;
 
-        for (int p = 0; p < doc.getNumberOfPages(); p++) {
-            int pageNo = p + 1;
-            PDPage page = doc.getPage(p);
+        GlyphCollector collector = new GlyphCollector();
+        collector.getText(doc);
+        int pageNo = 0;
+        for (PDPage page : doc.getPages()) {
+            pageNo++;
             PDRectangle crop = page.getCropBox();
             Model.PageInfo info = new Model.PageInfo();
             info.number = pageNo;
@@ -34,161 +34,29 @@ public final class TextExtractor {
             info.height = crop.getHeight();
             info.rotation = page.getRotation();
 
-            GlyphCollector collector = new GlyphCollector();
-            collector.setStartPage(pageNo);
-            collector.setEndPage(pageNo);
-            collector.getText(doc);
+            List<Model.Glyph> pageGlyphs = collector.pages.remove(pageNo);
+            PageLayout.addPage(geometry, info, pageGlyphs == null ? java.util.Collections.emptyList() : pageGlyphs);
 
-            List<Model.Glyph> glyphs = dedupe(collector.glyphs, geometry);
-            info.glyphCount = glyphs.size();
-            geometry.glyphCount += glyphs.size();
-            glyphs.sort(Comparator.comparingDouble((Model.Glyph g) -> g.baseline)
-                    .thenComparingDouble(g -> g.x));
-
-            List<List<Model.Glyph>> clusters = new ArrayList<>();
-            List<Model.Glyph> current = null;
-            for (Model.Glyph g : glyphs) {
-                if (current == null || Math.abs(g.baseline - current.get(0).baseline) > 1.5) {
-                    current = new ArrayList<>();
-                    clusters.add(current);
-                }
-                current.add(g);
-            }
-            clusters.sort(Comparator.comparingDouble(c -> c.get(0).baseline));
-
-            int lineNo = 0;
-            for (List<Model.Glyph> cluster : clusters) {
-                cluster.sort(Comparator.comparingDouble(g -> g.x));
-                Model.Line line = buildLine(pageNo, ++lineNo, globalIndex++, info, cluster);
-                geometry.lines.add(line);
-                if (line.footer) geometry.footerLines++;
-            }
-            info.lineCount = lineNo;
-            geometry.pages.add(info);
-
-            PageGraphics graphics = new PageGraphics(page, pageNo, info.height, geometry.underlines);
+            PageGraphics graphics = new PageGraphics(page, pageNo, info.height, geometry);
             graphics.processPage(page);
         }
 
         geometry.textChars = geometry.completeText(false).replaceAll("\\s", "").length();
-        matchUnderlines(geometry);
+        PageLayout.matchUnderlines(geometry);
         return geometry;
     }
 
-    private static List<Model.Glyph> dedupe(List<Model.Glyph> input, Model.Geometry geometry) {
-        List<Model.Glyph> out = new ArrayList<>();
-        Set<String> seen = new HashSet<>();
-        for (Model.Glyph g : input) {
-            if (g.text == null || g.text.trim().isEmpty()) continue;
-            String key = g.text + "|" + Math.round(g.x * 20.0) + "|" + Math.round(g.baseline * 20.0);
-            if (!seen.add(key)) {
-                geometry.duplicateGlyphs++;
-                continue;
-            }
-            out.add(g);
-        }
-        return out;
-    }
-
-    private static Model.Line buildLine(int pageNo, int lineNo, int globalIndex,
-                                        Model.PageInfo info, List<Model.Glyph> glyphs) {
-        Model.Line line = new Model.Line();
-        line.page = pageNo;
-        line.lineNo = lineNo;
-        line.globalIndex = globalIndex;
-        line.glyphs.addAll(glyphs);
-        line.x0 = Float.MAX_VALUE;
-        line.x1 = -Float.MAX_VALUE;
-        line.top = Float.MAX_VALUE;
-        line.baseline = -Float.MAX_VALUE;
-        line.bottom = -Float.MAX_VALUE;
-
-        StringBuilder text = new StringBuilder();
-        Model.Glyph prev = null;
-        for (Model.Glyph g : glyphs) {
-            if (prev != null) {
-                float gap = g.x - (prev.x + prev.width);
-                if (gap > 2.0f) text.append(' ');
-            }
-            g.textStart = text.length();
-            text.append(g.text);
-            g.textEnd = text.length();
-            line.x0 = Math.min(line.x0, g.x);
-            line.x1 = Math.max(line.x1, g.x + g.width);
-            line.top = Math.min(line.top, g.baseline - g.height);
-            line.baseline = Math.max(line.baseline, g.baseline);
-            line.bottom = Math.max(line.bottom, g.baseline);
-            line.fontSize = Math.max(line.fontSize, g.fontSize);
-            prev = g;
-        }
-        line.text = text.toString();
-        line.footer = line.baseline > info.height - 100.0f
-                && line.text.matches("^\\d{1,3}\\s*/\\s*\\d{1,3}$");
-        return line;
-    }
-
-    private static void matchUnderlines(Model.Geometry geometry) {
-        for (Model.Underline u : geometry.underlines) {
-            Model.Line best = null;
-            float bestDistance = Float.MAX_VALUE;
-            for (Model.Line line : geometry.lines) {
-                if (line.page != u.page) continue;
-                float d = Math.abs(u.y - line.baseline);
-                if (d < bestDistance && u.y >= line.baseline - 1.5f && u.y <= line.baseline + 6.5f) {
-                    best = line;
-                    bestDistance = d;
-                }
-            }
-            if (best == null) continue;
-
-            float tolerance = Math.max(1.0f, best.fontSize * 0.12f);
-            int start = -1;
-            int end = -1;
-            for (int i = 0; i < best.glyphs.size(); i++) {
-                Model.Glyph g = best.glyphs.get(i);
-                float center = g.x + g.width / 2.0f;
-                if (center >= u.x0 - tolerance && center <= u.x1 + tolerance) {
-                    if (start < 0) start = i;
-                    end = i;
-                }
-            }
-            if (start < 0) continue;
-
-            while (start <= end && isWhitespaceText(best.glyphs.get(start).text)) start++;
-            while (end >= start && isWhitespaceText(best.glyphs.get(end).text)) end--;
-            if (start > end) continue;
-
-            StringBuilder raw = new StringBuilder();
-            for (int i = start; i <= end; i++) raw.append(best.glyphs.get(i).text);
-            String clean = raw.toString().trim();
-            if (clean.isEmpty()) continue;
-
-            u.lineGlobal = best.globalIndex;
-            u.glyphStart = start;
-            u.glyphEnd = end;
-            u.rawText = raw.toString();
-            u.cleanText = clean;
-            u.matched = true;
-
-            Model.Glyph first = best.glyphs.get(start);
-            Model.Glyph last = best.glyphs.get(end);
-            u.boundaryPartial = overlapRatio(first, u.x0, u.x1) < 0.55f
-                    || overlapRatio(last, u.x0, u.x1) < 0.55f;
-        }
-    }
-
-    private static float overlapRatio(Model.Glyph g, float x0, float x1) {
-        float overlap = Math.min(g.x + g.width, x1) - Math.max(g.x, x0);
-        if (overlap <= 0 || g.width <= 0) return 0.0f;
-        return Math.max(0.0f, Math.min(1.0f, overlap / g.width));
-    }
-
-    private static boolean isWhitespaceText(String text) {
-        return text == null || text.trim().isEmpty();
-    }
 
     private static final class GlyphCollector extends PDFTextStripper {
-        final List<Model.Glyph> glyphs = new ArrayList<>();
+        final java.util.Map<Integer, List<Model.Glyph>> pages = new java.util.HashMap<>();
+        List<Model.Glyph> glyphs;
+
+        @Override
+        protected void startPage(PDPage page) throws IOException {
+            super.startPage(page);
+            glyphs = new ArrayList<>();
+            pages.put(getCurrentPageNo(), glyphs);
+        }
 
         GlyphCollector() throws IOException {
             super();
@@ -219,16 +87,20 @@ public final class TextExtractor {
         private final int pageNo;
         private final float pageHeight;
         private final List<Model.Underline> underlines;
+        private final Model.Geometry geometry;
+        private final PDRectangle crop;
         private final List<LineCandidate> pathLines = new ArrayList<>();
         private final List<RectCandidate> pathRects = new ArrayList<>();
         private Point2D.Float current;
         private Point2D.Float subpathStart;
 
-        PageGraphics(PDPage page, int pageNo, float pageHeight, List<Model.Underline> underlines) {
+        PageGraphics(PDPage page, int pageNo, float pageHeight, Model.Geometry geometry) {
             super(page);
             this.pageNo = pageNo;
             this.pageHeight = pageHeight;
-            this.underlines = underlines;
+            this.geometry = geometry;
+            this.crop = page.getCropBox();
+            this.underlines = geometry.underlines;
         }
 
         @Override
@@ -245,7 +117,13 @@ public final class TextExtractor {
         }
 
         @Override
-        public void drawImage(PDImage pdImage) { }
+        public void drawImage(PDImage pdImage) {
+            org.apache.pdfbox.util.Matrix matrix = getGraphicsState().getCurrentTransformationMatrix();
+            Point2D.Float a = matrix.transformPoint(0f, 0f);
+            Point2D.Float b = matrix.transformPoint(1f, 1f);
+            PageLayout.markImage(geometry, a.x - crop.getLowerLeftX(), a.y - crop.getLowerLeftY(),
+                    b.x - crop.getLowerLeftX(), b.y - crop.getLowerLeftY());
+        }
 
         @Override
         public void clip(int windingRule) {

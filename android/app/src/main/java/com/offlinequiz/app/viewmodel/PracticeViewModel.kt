@@ -11,6 +11,13 @@ import com.offlinequiz.app.data.AdvancePracticeOutcome
 import com.offlinequiz.app.data.DraftSaveOutcome
 import com.offlinequiz.app.data.PracticeRepository
 import com.offlinequiz.app.data.SubmitPracticeOutcome
+import com.offlinequiz.app.data.RoundGuard
+import com.offlinequiz.app.data.RetryGroup
+import com.offlinequiz.app.data.StartPracticeOutcome
+import com.offlinequiz.app.model.PracticeSessionSummary
+import com.offlinequiz.app.model.PracticeSources
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.withContext
 import com.offlinequiz.app.model.PracticeDraft
 import com.offlinequiz.app.model.PracticeJudge
 import com.offlinequiz.app.model.PracticePhases
@@ -84,6 +91,20 @@ class PracticeViewModel(
      * [loading]. A newly persisted single review can use its prepared snapshot directly.
      */
     fun load(sessionId: String, initialState: PracticeState? = null) {
+        if (requestedSessionId != sessionId) {
+            if (saving || exiting) return
+            loadJob?.cancel()
+            loadGeneration++
+            draftJob?.cancel()
+            loadedSessionId = null
+            state = null
+            draft = PracticeDraft()
+            pendingRetry = null
+            startedRetry = null
+            loading = false
+            error = null
+            message = null
+        }
         requestedSessionId = sessionId
         if (state == null && initialState?.session?.id == sessionId) {
             loadedSessionId = sessionId
@@ -143,16 +164,23 @@ class PracticeViewModel(
         }
     }
 
+    fun setUncertain(value: Boolean) {
+        if (!canSubmitAutomatic()) return
+        draft = draft.copy(uncertain = value)
+        scheduleDraftSave()
+    }
+
     fun selectOption(key: String) {
         val current = answeringState() ?: return
         val question = current.currentQuestion ?: return
         if (question.type == QuestionTypes.SINGLE_CHOICE || question.type == QuestionTypes.TRUE_FALSE) {
-            draft = draft.copy(selectedKeys = listOf(key))
+            draft = draft.copy(selectedKeys = listOf(key), uncertain = draft.uncertain && draft.selectedKeys == listOf(key))
         } else if (question.type == QuestionTypes.MULTIPLE_CHOICE) {
             val selected = draft.selectedKeys.map { it.uppercase() }.toMutableSet()
             val normalized = key.uppercase()
             if (!selected.add(normalized)) selected.remove(normalized)
             draft = draft.copy(
+                uncertain = false,
                 selectedKeys = question.options.map { it.key.uppercase() }.filter { it in selected }.distinct()
             )
         } else {
@@ -172,7 +200,7 @@ class PracticeViewModel(
         val values = draft.blankAnswers.toMutableList()
         while (values.size < question.answers.size) values.add("")
         values[index] = value
-        draft = draft.copy(blankAnswers = values)
+        draft = draft.copy(blankAnswers = values, uncertain = false)
         scheduleDraftSave()
     }
 
@@ -188,7 +216,7 @@ class PracticeViewModel(
         val question = current.currentQuestion ?: return
         if (question.type != QuestionTypes.FILL_BLANK && question.type != QuestionTypes.SHORT_ANSWER) return
         if (draft.referenceRevealed) return
-        draft = draft.copy(referenceRevealed = true)
+        draft = draft.copy(referenceRevealed = true, uncertain = false)
         refreshShortAnswerMatch()
         scheduleDraftSave()
     }
@@ -212,7 +240,7 @@ class PracticeViewModel(
     fun submitAutomatic() {
         val current = answeringState() ?: return
         val question = current.currentQuestion ?: return
-        if (!PracticeJudge.isAutomaticType(question.type)) return
+        if (draft.referenceRevealed || !PracticeJudge.isAutomaticType(question.type)) return
         val userAnswer = draft.toUserAnswer()
         if (!PracticeJudge.hasAnswer(question, draft)) {
             message = "请先作答"
@@ -264,7 +292,7 @@ class PracticeViewModel(
     }
 
     private suspend fun advanceWithoutFeedback(current: PracticeState) {
-        when (val outcome = repository.advance(current.session.id, current.session.currentIndex)) {
+        when (val outcome = repository.advance(current.session.id, current.session.currentIndex, current)) {
             is AdvancePracticeOutcome.Advanced -> applyState(outcome.state)
             is AdvancePracticeOutcome.Failed -> {
                 // The write may have succeeded while its read-back failed. Reload before
@@ -315,7 +343,7 @@ class PracticeViewModel(
                 try { advanceWithoutFeedback(current) } finally { saving = false }
                 return@launch
             }
-            when (val outcome = repository.advance(current.session.id, position)) {
+            when (val outcome = repository.advance(current.session.id, position, current)) {
                 is AdvancePracticeOutcome.Advanced -> {
                     applyState(outcome.state)
                     saving = false
@@ -360,6 +388,49 @@ class PracticeViewModel(
         }
     }
 
+    data class RetryRequest(val group: RetryGroup, val previous: PracticeSessionSummary)
+    var pendingRetry by mutableStateOf<RetryRequest?>(null)
+        private set
+    var startedRetry by mutableStateOf<String?>(null)
+        private set
+
+    fun cancelRetry() { if (!saving) pendingRetry = null }
+    fun consumeRetry() { startedRetry = null }
+
+    fun retryGroup(group: RetryGroup, confirmed: Boolean = false) {
+        val session = state?.session ?: return
+        if (session.phase != PracticePhases.COMPLETED || saving || exiting || startedRetry != null) return
+        val request = pendingRetry
+        if (confirmed && request?.group != group) return
+        saving = true
+        viewModelScope.launch {
+            try {
+                val active = repository.activeForSource(session.libraryId, PracticeSources.RETRY)
+                if (active != null && (!confirmed || request?.previous?.id != active.id)) {
+                    pendingRetry = RetryRequest(group, active)
+                    return@launch
+                }
+                pendingRetry = null
+                val outcome = withContext(Dispatchers.Default) {
+                    repository.retryCompleted(session.id, group, RoundGuard(active?.id))
+                }
+                when (outcome) {
+                    is StartPracticeOutcome.Started -> {
+                        if (outcome.total > 0) startedRetry = outcome.sessionId
+                    }
+                    is StartPracticeOutcome.NoEligible -> message = "这些题目暂不可练习，请先校对"
+                    is StartPracticeOutcome.Failed -> message = outcome.message
+                }
+            } catch (e: CancellationException) {
+                throw e
+            } catch (_: Exception) {
+                message = "读取重练进度失败，请重试"
+            } finally {
+                saving = false
+            }
+        }
+    }
+
     fun consumeMessage() {
         message = null
     }
@@ -388,7 +459,7 @@ class PracticeViewModel(
         when (outcome) {
             is SubmitPracticeOutcome.Recorded -> {
                 val current = state
-                val loaded = current?.let { repository.loadState(it.session.id) }
+                val loaded = current?.let { repository.afterSubmission(it, outcome.answer) }
                 if (loaded != null) {
                     applyState(loaded)
                 } else if (current != null) {

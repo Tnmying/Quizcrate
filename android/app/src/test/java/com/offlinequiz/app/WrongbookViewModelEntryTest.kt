@@ -153,6 +153,61 @@ class WrongbookViewModelEntryTest {
     }
 
     @Test
+    fun filteredBatchUsesDisplayedIdsAndPreservesRegularDraft() = statsViewModelTest {
+        val f = Fixture()
+        val first = practiceQuestion("q1", stem = "微分方程")
+        val second = practiceQuestion("q2", position = 1, stem = "积分",
+            options = listOf(com.offlinequiz.app.model.QuizOption("A", "平方"), com.offlinequiz.app.model.QuizOption("B", "开方")))
+        listOf(first, second).forEachIndexed { i, q ->
+            f.addQuestion(q)
+            f.addAnswer(q, PracticeAnswerKinds.AUTOMATIC, PracticeResults.INCORRECT, 100L + i)
+        }
+        val regular = practiceSession("regular", listOf(first, second)).copy(
+            draft = com.offlinequiz.app.model.PracticeDraft(selectedKeys = listOf("B"))
+        )
+        f.practiceStore.addSession(regular)
+        val vm = f.viewModel(UnconfinedTestDispatcher(testScheduler))
+        vm.load("lib")
+        advanceUntilIdle()
+        assertNull(vm.activePractice)
+        assertEquals(2, vm.today.size)
+        vm.startPractice(PracticeModes.SMART, "无匹配")
+        assertNull(vm.startedPracticeId)
+        vm.startPractice(PracticeModes.SMART, " 平方 ")
+        advanceUntilIdle()
+        val round = f.practiceStore.sessions.getValue(vm.startedPracticeId!!)
+        assertEquals(listOf("q2"), round.questions.map { it.questionId })
+        assertEquals(regular, f.practiceStore.sessions["regular"])
+        vm.consumeStartedPractice()
+        vm.startPractice(PracticeModes.SEQUENTIAL, "微分")
+        assertNotNull(vm.pendingStartMode)
+        vm.selectFilter(WrongbookFilter.ALL)
+        vm.confirmStartPractice()
+        advanceUntilIdle()
+        val secondRound = f.practiceStore.sessions.getValue(vm.startedPracticeId!!)
+        assertEquals(listOf("q1"), secondRound.questions.map { it.questionId })
+        assertEquals(regular, f.practiceStore.sessions["regular"])
+    }
+
+    @Test
+    fun historicalFilterMayRehearseAnAlreadyCorrectedQuestion() = statsViewModelTest {
+        val f = Fixture()
+        val q = practiceQuestion("q")
+        f.addQuestion(q)
+        val now = System.currentTimeMillis()
+        f.addAnswer(q, PracticeAnswerKinds.AUTOMATIC, PracticeResults.INCORRECT, now - 1)
+        f.addAnswer(q, PracticeAnswerKinds.AUTOMATIC, PracticeResults.CORRECT, now)
+        val vm = f.viewModel(UnconfinedTestDispatcher(testScheduler))
+        vm.load("lib")
+        advanceUntilIdle()
+        assertTrue(vm.today.isEmpty())
+        vm.selectFilter(WrongbookFilter.ALL)
+        vm.startPractice(PracticeModes.SEQUENTIAL, "题干")
+        advanceUntilIdle()
+        assertEquals("q", f.practiceStore.sessions.getValue(vm.startedPracticeId!!).questions.single().questionId)
+    }
+
+    @Test
     fun startRoundUsesOnlyDuePracticableQuestions() = statsViewModelTest {
         val fixture = Fixture()
         val q1 = practiceQuestion("q1", position = 0)
@@ -169,6 +224,7 @@ class WrongbookViewModelEntryTest {
         advanceUntilIdle()
         assertEquals(2, viewModel.wrongbook.size)
         assertEquals("only q1 is still due", 1, viewModel.due.size)
+        viewModel.selectFilter(WrongbookFilter.DUE)
 
         viewModel.startPractice(PracticeModes.SEQUENTIAL)
         advanceUntilIdle()

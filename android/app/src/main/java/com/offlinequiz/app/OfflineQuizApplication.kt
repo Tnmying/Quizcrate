@@ -42,5 +42,6 @@ class OfflineQuizApplication : Application() {
         // A process restart must never silently resume a backup request. These are only the
         // app-private cache temp files used by BackupService; libraries/PDFs are untouched.
         java.io.File(cacheDir, "backup").listFiles()?.forEach { it.delete() }
+        java.io.File(cacheDir, "import").listFiles()?.forEach { it.delete() }
     }
 }

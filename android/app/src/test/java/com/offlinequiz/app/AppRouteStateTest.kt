@@ -11,6 +11,15 @@ import org.junit.Test
  * every id/return destination.
  */
 class AppRouteStateTest {
+    @Test fun retriesReturnToSourceResultThenOriginEvenAfterRotationAndAnotherRetry() {
+        val result = AppRouteState().openLibrary("l").openWrongbook().openPractice("set", Route.WRONGBOOK)
+        val retry = result.openRetry("wrong").openRetry("wrong-again")
+        val restored = AppRouteState.fromPersistedList(retry.toPersistedList())
+        assertEquals(result, restored.backFromPractice())
+        assertEquals(Route.WRONGBOOK, restored.backFromPractice().backFromPractice().route)
+        assertEquals("", retry.openPractice("elsewhere", Route.LIBRARY).retryParent)
+        assertEquals(result, AppRouteState.fromPersistedList(result.toPersistedList().take(11)))
+    }
     @Test
     fun nestedManagementBackSequenceVisitsEveryParentInsteadOfExiting() {
         var state = AppRouteState().openLibrary("lib-a").openQuestionManager(onlyPending = false)
@@ -166,10 +175,11 @@ class AppRouteStateTest {
             historyReturn = Route.LIBRARY,
             wrongbookReturn = Route.WRONGBOOK_INDEX,
             backupReturn = Route.PROFILE,
-            libraryReturn = Route.RECORDS
+            libraryReturn = Route.RECORDS,
+            retryParent = "original-session"
         )
         val saved = state.toPersistedList()
-        assertEquals(11, saved.size)
+        assertEquals(12, saved.size)
         assertEquals(state, AppRouteState.fromPersistedList(saved))
         // A truncated list must not crash the restore path.
         assertEquals(AppRouteState(), AppRouteState.fromPersistedList(emptyList()))

@@ -194,6 +194,10 @@ private fun AppNavigation(themeMode: ThemeMode, onThemeModeChange: (ThemeMode) -
                         preparedReview = null
                         nav = nav.backFromPractice()
                     },
+                    onOpenRetry = { next ->
+                        preparedReview = null
+                        nav = nav.openRetry(next)
+                    },
                     onCorrectQuestion = { nav = nav.openEditor(it, Route.PRACTICE) }
                 )
             }

@@ -1,5 +1,6 @@
 package com.offlinequiz.app
 
+import com.offlinequiz.app.backup.ANDROID_BACKUP_LIMITS
 import com.offlinequiz.app.backup.BackupAnswer
 import com.offlinequiz.app.backup.BackupDataStore
 import com.offlinequiz.app.backup.BackupError
@@ -95,6 +96,29 @@ class BackupServiceTest {
         val output = ByteArrayOutputStream()
         service.export(output)
         return output.toByteArray()
+    }
+
+    @Test
+    fun longRoundSurvivesAndroidExportAndRestore() = runTest {
+        // Each question is small, but the snapshots share one sessions.ndjson line.
+        val stem = "练习题".repeat(1024)
+        val questions = List(240) { index ->
+            practiceQuestion("q$index", position = index).copy(libraryId = "lib", stem = "$index$stem")
+        }
+        val session = practiceSession("round", questions)
+        val record = testLibrary("lib").copy(schemaVersion = 4, pdfRelativePath = null)
+        val data = BackupLibraryData(record, questions, listOf(session), emptyList())
+        val store = FakeStore(BackupSnapshot(listOf(data)), emptyMap())
+        val service = BackupService(store, dir("work"), dir("pdf"), 4)
+        val bytes = exportBytes(service)
+        val smaller = ANDROID_BACKUP_LIMITS.copy(maxSessionLineBytes = 2 * 1024 * 1024)
+        val limited = BackupService(store, dir("limited"), dir("pdf"), 4, limits = smaller)
+        val error = runCatching { limited.prepare(bytes.inputStream()) }.exceptionOrNull()
+        assertEquals(BackupError.TOO_LARGE, (error as BackupException).error)
+        assertEquals(0, store.insertCalls)
+        service.commit(service.prepare(bytes.inputStream()))
+        val restored = store.inserted!!.libraries.single().sessions.single()
+        assertEquals(session.questions.map { it.stem }, restored.questions.map { it.stem })
     }
 
     @Test

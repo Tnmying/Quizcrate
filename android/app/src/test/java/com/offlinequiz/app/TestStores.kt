@@ -28,6 +28,7 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.flow.flowOf
 import kotlinx.coroutines.test.StandardTestDispatcher
 import kotlinx.coroutines.test.TestScope
@@ -107,9 +108,14 @@ class TestPracticeStore : PracticeStore {
     var submitCalls = 0
 
     fun addSession(session: PracticeSessionRecord) {
+        if (session.status == PracticeStatuses.ACTIVE) {
+            sessions.entries.filter { it.value.libraryId == session.libraryId &&
+                it.value.source == session.source && it.value.status == PracticeStatuses.ACTIVE }
+                .forEach { it.setValue(it.value.copy(status = PracticeStatuses.SUPERSEDED)) }
+        }
         sessions[session.id] = session
         // Only a still-active session becomes the "continue practice" target.
-        if (session.status == PracticeStatuses.ACTIVE) {
+        if (session.status == PracticeStatuses.ACTIVE && session.source != PracticeSources.SINGLE_REVIEW) {
             activeFlow.value = summary(session)
         }
     }
@@ -123,14 +129,16 @@ class TestPracticeStore : PracticeStore {
 
     override suspend fun activeSession(libraryId: String): PracticeSessionSummary? = activeFlow.value
 
+    private fun open(libraryId: String) = sessions.values.filter {
+        it.libraryId == libraryId && it.status == PracticeStatuses.ACTIVE && it.source != PracticeSources.SINGLE_REVIEW
+    }.sortedByDescending { it.updatedAt }.map(::summary)
+
+    override fun observeOpenRounds(libraryId: String) = activeFlow.map { open(libraryId) }
+    override suspend fun activeForSource(libraryId: String, source: String) =
+        open(libraryId).firstOrNull { it.source == source }
+
     override suspend fun createSession(session: PracticeSessionRecord) {
-        if (session.source == PracticeSources.SINGLE_REVIEW) {
-            sessions.entries.filter { it.value.libraryId == session.libraryId &&
-                it.value.source == PracticeSources.SINGLE_REVIEW && it.value.status == PracticeStatuses.ACTIVE }
-                .forEach { it.setValue(it.value.copy(status = PracticeStatuses.SUPERSEDED)) }
-        }
-        sessions[session.id] = session
-        if (session.source != PracticeSources.SINGLE_REVIEW) activeFlow.value = summary(session)
+        addSession(session)
     }
 
     override suspend fun session(id: String): PracticeSessionRecord? = sessions[id]
@@ -202,7 +210,15 @@ class TestPracticeStore : PracticeStore {
         draft: PracticeDraft,
         revision: Long,
         now: Long
-    ): DraftSaveOutcome = DraftSaveOutcome.Saved
+    ): DraftSaveOutcome {
+        val session = sessions[sessionId] ?: return DraftSaveOutcome.Stale
+        if (session.status != PracticeStatuses.ACTIVE || session.phase != PracticePhases.ANSWERING ||
+            session.currentIndex != position || session.draftRevision >= revision) return DraftSaveOutcome.Stale
+        val updated = session.copy(draft = draft, draftRevision = revision, updatedAt = now)
+        sessions[sessionId] = updated
+        if (session.source != PracticeSources.SINGLE_REVIEW) activeFlow.value = summary(updated)
+        return DraftSaveOutcome.Saved
+    }
 
     override suspend fun libraryStatsSnapshot(libraryId: String) =
         com.offlinequiz.app.model.PracticeStatsSnapshot(historyForLibrary(libraryId),

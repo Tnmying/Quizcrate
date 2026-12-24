@@ -13,6 +13,17 @@ dependencyResolutionManagement {
     repositories {
         google()
         mavenCentral()
+        exclusiveContent {
+            forRepository {
+                ivy {
+                    name = "PaddleOCR"
+                    url = uri("https://paddle-model-ecology.bj.bcebos.com/paddlex/official_inference_model/paddle3.0.0/")
+                    patternLayout { artifact("[module].[ext]") }
+                    metadataSources { artifact() }
+                }
+            }
+            filter { includeGroup("paddleocr.models") }
+        }
     }
 }
 

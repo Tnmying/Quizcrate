@@ -75,13 +75,13 @@ class LibraryDetailPracticeGuardTest {
         fixture.addQuestion(practiceQuestion("q1"))
         var failures = 1
         val failing = object : PracticeStore by fixture.practiceStore {
-            override fun observeActiveSession(libraryId: String): Flow<PracticeSessionSummary?> =
+            override fun observeOpenRounds(libraryId: String): Flow<List<PracticeSessionSummary>> =
                 flow {
                     if (failures > 0) {
                         failures -= 1
                         throw IOException("active lookup failed")
                     }
-                    emit(fixture.practiceStore.activeFlow.value)
+                    emit(listOfNotNull(fixture.practiceStore.activeFlow.value))
                 }
         }
         val viewModel = fixture.viewModel(failing)

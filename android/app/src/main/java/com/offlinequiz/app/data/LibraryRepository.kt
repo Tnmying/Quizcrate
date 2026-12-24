@@ -1,5 +1,7 @@
 package com.offlinequiz.app.data
 
+import com.offlinequiz.app.importing.ImportCorrections
+import com.offlinequiz.app.importing.ReviewSources
 import com.offlinequiz.app.model.LibraryRecord
 import com.offlinequiz.app.model.LibrarySummary
 import com.offlinequiz.app.model.QuestionTypes
@@ -41,16 +43,18 @@ class LibraryRepository(
         pageCount: Int,
         result: Model.ParseResult,
         archive: PdfArchive? = null,
-        sourceText: String? = null
+        sourceText: String? = null,
+        corrections: Map<Int, StoredQuestion> = emptyMap(),
+        sources: ReviewSources? = null
     ): String {
         val safeName = validateName(name)
         if (archive == null && sourceText.isNullOrBlank()) {
             throw RepositoryException("缺少来源内容，题库未创建")
         }
-        if (archive != null && sourceText != null) {
-            throw RepositoryException("来源类型冲突，题库未创建")
+        if (sourceText != null && (sourceText.isBlank() || (archive != null) != (pageCount > 0))) {
+            throw RepositoryException("来源内容与页数不一致，题库未创建")
         }
-        if (sourceText != null && sourceText.toByteArray(Charsets.UTF_8).size > 512 * 1024) {
+        if (sourceText != null && sourceText.toByteArray(Charsets.UTF_8).size > com.offlinequiz.app.TextImportParser.MAX_BYTES) {
             throw RepositoryException("文字内容超过 512 KB，请分批导入")
         }
         val libraryId = idFactory()
@@ -64,9 +68,19 @@ class LibraryRepository(
 
         var committed = false
         try {
-            val questions = QuestionMapper.fromParseResult(result, libraryId, idFactory)
-            if (questions.isEmpty()) throw RepositoryException("没有可保存的题目")
+            val parsed = QuestionMapper.fromParseResult(result, libraryId, idFactory)
+            if (parsed.isEmpty()) throw RepositoryException("没有可保存的题目")
             val now = clock()
+            val questions = if (corrections.isEmpty()) parsed else parsed.toMutableList().apply {
+                for ((index, edit) in corrections) {
+                    if (index !in indices) throw RepositoryException("校对的题目位置无效，未保存")
+                    try {
+                        this[index] = ImportCorrections.commit(this[index], edit, now)
+                    } catch (e: IllegalArgumentException) {
+                        throw RepositoryException("第 ${index + 1} 题未保存，${e.message}", e)
+                    }
+                }
+            }
             val record = LibraryRecord(
                 id = libraryId,
                 name = safeName,
@@ -78,7 +92,8 @@ class LibraryRepository(
                 schemaVersion = QuizDatabase.VERSION,
                 sourceText = sourceText
             )
-            store.createLibrary(record, questions)
+            val located = if (sources != null && pageCount > 0) questions.map(sources::locate) else questions
+            store.createLibrary(record, located)
             committed = true
             return libraryId
         } catch (e: RepositoryException) {

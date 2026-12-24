@@ -8,6 +8,8 @@ import androidx.lifecycle.AndroidViewModel
 import androidx.lifecycle.viewModelScope
 import com.offlinequiz.app.OfflineQuizApplication
 import com.offlinequiz.app.data.PracticeRepository
+import com.offlinequiz.app.data.RoundGuard
+import com.offlinequiz.app.model.PracticeSources
 import com.offlinequiz.app.data.PracticeStatsRepository
 import com.offlinequiz.app.data.StartPracticeOutcome
 import com.offlinequiz.app.model.PracticeLibraryReport
@@ -21,7 +23,7 @@ import kotlinx.coroutines.flow.catch
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 
-enum class WrongbookFilter { DUE, ALL }
+enum class WrongbookFilter { TODAY, DUE, ALL }
 
 /**
  * Four distinct states for the "is there an unfinished practice session?" question.
@@ -59,6 +61,7 @@ class WrongbookViewModel(
     private var loadGeneration: Long = 0L
     private var requestedId: String? = null
     private var pendingExpectedActiveId: String? = null
+    private var pendingIds: List<String> = emptyList()
 
     /**
      * One in-flight "confirm start" request. Cancel is only a request-invalidation until the
@@ -79,7 +82,7 @@ class WrongbookViewModel(
     var error by mutableStateOf<String?>(null)
         private set
 
-    var filter by mutableStateOf(WrongbookFilter.DUE)
+    var filter by mutableStateOf(WrongbookFilter.TODAY)
         private set
 
     var activePractice by mutableStateOf<PracticeSessionSummary?>(null)
@@ -133,14 +136,33 @@ class WrongbookViewModel(
         get() = activePracticeState == ActivePracticeState.NONE
 
     val due: List<PracticeQuestionStats> get() = report?.due.orEmpty()
+    val today: List<PracticeQuestionStats> get() = report?.today.orEmpty()
     val wrongbook: List<PracticeQuestionStats> get() = report?.wrongbook.orEmpty()
 
     val visible: List<PracticeQuestionStats>
-        get() = if (filter == WrongbookFilter.DUE) due else wrongbook
+        get() = when (filter) {
+            WrongbookFilter.TODAY -> today
+            WrongbookFilter.DUE -> due
+            WrongbookFilter.ALL -> wrongbook
+        }
+
+    fun matching(query: String): List<PracticeQuestionStats> {
+        val keyword = query.trim()
+        if (keyword.isEmpty()) return visible
+        return visible.filter { stats ->
+            stats.stem.contains(keyword, ignoreCase = true) ||
+                stats.optionTexts.any { it.contains(keyword, ignoreCase = true) }
+        }
+    }
 
     val duePracticableCount: Int get() = due.count { it.practicable }
 
     fun load(libraryId: String) {
+        if (requestedId != null && requestedId != libraryId) {
+            if (committing) return
+            cancelPendingStart()
+            report = null
+        }
         requestedId = libraryId
         startLoad(libraryId)
         observeActivePractice(libraryId)
@@ -164,12 +186,12 @@ class WrongbookViewModel(
      * Plain "start" action used by the visible buttons. It refuses while the active-session lookup
      * is unknown/failed and never replaces a known session; that requires [confirmStartPractice].
      */
-    fun startPractice(mode: String) {
-        if (starting) return
+    fun startPractice(mode: String, query: String = "") {
+        if (starting || pendingStartMode != null || loading) return
         if (requestedId == null) return
-        val dueNow = due
+        val dueNow = matching(query)
         if (dueNow.isEmpty()) {
-            message = "当前没有待复习的错题"
+            message = "没有符合条件的复习题"
             return
         }
         val practicableDue = dueNow.filter { it.practicable }
@@ -185,8 +207,9 @@ class WrongbookViewModel(
             ActivePracticeState.FAILED -> {
                 message = "未能确认现有练习会话，请重试后再开始"
             }
-            ActivePracticeState.NONE -> beginStart(mode)
+            ActivePracticeState.NONE -> beginStart(mode, practicableDue.map { it.questionId })
             ActivePracticeState.PRESENT -> {
+                pendingIds = practicableDue.map { it.questionId }
                 pendingStartMode = mode
                 pendingExpectedActiveId = activePractice?.id
                 message = null
@@ -209,6 +232,7 @@ class WrongbookViewModel(
         val libraryId = requestedId ?: return
         if (starting) return
         val expectedActiveId = pendingExpectedActiveId
+        val ids = pendingIds
         val token = ++confirmToken
         confirmRequest = ConfirmRequest(token, mode, libraryId)
         starting = true
@@ -217,7 +241,7 @@ class WrongbookViewModel(
         confirmJob = viewModelScope.launch {
             try {
                 val fresh = try {
-                    practiceRepository.activeSession(libraryId)
+                    practiceRepository.activeForSource(libraryId, PracticeSources.WRONGBOOK)
                 } catch (e: CancellationException) {
                     // A cancelled confirmation must never be turned into a normal failure.
                     throw e
@@ -239,11 +263,12 @@ class WrongbookViewModel(
                 committing = true
                 pendingStartMode = null
                 pendingExpectedActiveId = null
-                createRound(mode, libraryId)
+                pendingIds = emptyList()
+                createRound(mode, libraryId, ids, expectedActiveId)
             } catch (e: CancellationException) {
                 throw e
             } catch (_: Exception) {
-                if (isCurrentConfirm(token)) message = "创建错题重练失败，未写入任何会话"
+                if (isCurrentConfirm(token)) message = "创建错题复习失败，请重试"
             } finally {
                 // Only the request that still owns the token may reset shared state; a late finally
                 // from an invalidated or superseded request must not touch a newer one.
@@ -270,6 +295,7 @@ class WrongbookViewModel(
         confirmRequest = null
         confirmJob?.cancel()
         confirmJob = null
+        pendingIds = emptyList()
         pendingStartMode = null
         pendingExpectedActiveId = null
         starting = false
@@ -343,37 +369,31 @@ class WrongbookViewModel(
         message = null
     }
 
-    private fun beginStart(mode: String) {
+    private fun beginStart(mode: String, ids: List<String>) {
         val libraryId = requestedId ?: return
         if (starting) return
         starting = true
+        committing = true
         message = null
         viewModelScope.launch {
             try {
-                createRound(mode, libraryId)
+                createRound(mode, libraryId, ids, null)
             } catch (e: CancellationException) {
                 throw e
             } catch (_: Exception) {
-                message = "创建错题重练失败，未写入任何会话"
+                message = "创建错题复习失败，请重试"
             } finally {
                 starting = false
+                committing = false
             }
         }
     }
 
-    private suspend fun createRound(mode: String, libraryId: String) {
-        val practicableDue = due.filter { it.practicable }
-        if (practicableDue.isEmpty()) {
-            message = "当前没有可练习的待复习错题"
-            pendingStartMode = null
-            pendingExpectedActiveId = null
-            return
+    private suspend fun createRound(mode: String, libraryId: String, ids: List<String>, expectedId: String?) {
+        val result = withContext(computeDispatcher) {
+            practiceRepository.startWrongbook(libraryId, mode, ids, guard = RoundGuard(expectedId))
         }
-        when (val outcome = practiceRepository.startWrongbook(
-            libraryId = libraryId,
-            mode = mode,
-            dueQuestionIds = practicableDue.map { it.questionId }
-        )) {
+        when (val outcome = result) {
             is StartPracticeOutcome.Started -> {
                 startedPractice = outcome
                 firstUnpracticableId = null
@@ -381,7 +401,7 @@ class WrongbookViewModel(
                 pendingExpectedActiveId = null
             }
             is StartPracticeOutcome.NoEligible -> {
-                firstUnpracticableId = due.firstOrNull()?.questionId
+                firstUnpracticableId = ids.firstOrNull()
                 message = "可练习的待复习题目为空：待校对 ${outcome.report.reviewExcluded} 题、" +
                     "结构异常 ${outcome.report.structureExcluded} 题。请先校对题目。"
                 pendingStartMode = null
@@ -433,14 +453,14 @@ class WrongbookViewModel(
         // A pending confirmation is intentionally kept: a reload/rotation must not silently
         // dismiss a dialog the user is looking at (cancel is the explicit way to drop it).
         activeJob = viewModelScope.launch {
-            practiceRepository.observeActiveSession(libraryId)
+            practiceRepository.observeOpenRounds(libraryId)
                 .catch {
                     activePractice = null
                     practiceLoaded = false
                     practiceLoadFailed = true
                 }
-                .collect { summary ->
-                    activePractice = summary
+                .collect { rounds ->
+                    activePractice = rounds.firstOrNull { it.source == PracticeSources.WRONGBOOK }
                     practiceLoaded = true
                     practiceLoadFailed = false
                 }

@@ -9,6 +9,7 @@ import com.offlinequiz.app.model.PracticeSources
 import com.offlinequiz.app.model.PracticeStatuses
 import com.offlinequiz.app.model.QuestionTypes
 import com.offlinequiz.app.model.StoredQuestion
+import com.offlinequiz.app.model.validOrder
 
 /**
  * Cross-record consistency rules applied by BOTH export and import. Export refuses to emit a
@@ -38,7 +39,7 @@ object BackupValidator {
             if (library.record.id != meta.record.id) {
                 fail(BackupError.BAD_FIELD, "题库标识与清单不一致")
             }
-            if (meta.hasSourceText != (library.record.sourceText != null) || (meta.hasSourceText && meta.pdf != null)) {
+            if (meta.hasSourceText != (library.record.sourceText != null)) {
                 fail(BackupError.BAD_MANIFEST, "文字来源与备份清单不一致")
             }
             validateLibrary(library.record, library.questions, library.sessions, library.answers, limits)
@@ -75,10 +76,10 @@ object BackupValidator {
         if (record.sourcePageCount < 0) fail(BackupError.BAD_FIELD, "来源页数不能为负")
         record.sourceText?.let { text ->
             if (text.isBlank() || text.contains('\u0000')) fail(BackupError.BAD_FIELD, "文字来源内容无效")
-            if (text.toByteArray(Charsets.UTF_8).size > minOf(limits.maxStringBytes, 512 * 1024)) {
+            if (text.toByteArray(Charsets.UTF_8).size > limits.sourceTextBytes) {
                 fail(BackupError.TOO_LARGE, "文字来源超过上限")
             }
-            if (record.sourcePageCount != 0 || header.pdfAvailable) fail(BackupError.BAD_FIELD, "文字来源与 PDF 来源冲突")
+            if (header.pdfAvailable && record.sourcePageCount == 0) fail(BackupError.BAD_FIELD, "含补充文字的 PDF 缺少页数")
         }
         if (record.schemaVersion < 1) fail(BackupError.BAD_FIELD, "题库结构版本无效")
         if (header.questionCount < 0 || header.questionCount > limits.maxQuestionsPerLibrary) {
@@ -134,15 +135,14 @@ object BackupValidator {
         }
 
         val sessionById = mutableMapOf<String, PracticeSessionRecord>()
-        var activeSessions = 0
-        var activeSingleReviews = 0
+        val activeSources = mutableSetOf<String>()
         for (session in sessions) {
             if (session.libraryId != record.id) fail(BackupError.DANGLING_REF, "练习会话不属于该题库")
             if (session.id.isBlank() || session.id.length > 128) fail(BackupError.BAD_FIELD, "会话标识无效")
             if (sessionById.put(session.id, session) != null) {
                 fail(BackupError.DUPLICATE_ID, "会话标识重复：${session.id}")
             }
-            if (session.mode !in setOf(PracticeModes.SEQUENTIAL, PracticeModes.RANDOM)) {
+            if (session.mode !in setOf(PracticeModes.SEQUENTIAL, PracticeModes.RANDOM, PracticeModes.SMART)) {
                 fail(BackupError.BAD_ENUM, "练习模式无效：${session.mode}")
             }
             if (session.status !in setOf(
@@ -161,7 +161,8 @@ object BackupValidator {
             ) {
                 fail(BackupError.BAD_ENUM, "练习阶段无效：${session.phase}")
             }
-            if (session.source !in setOf(PracticeSources.NORMAL, PracticeSources.WRONGBOOK, PracticeSources.SINGLE_REVIEW)) {
+            if (session.source !in setOf(PracticeSources.NORMAL, PracticeSources.WRONGBOOK,
+                    PracticeSources.SINGLE_REVIEW, PracticeSources.CUSTOM, PracticeSources.RETRY)) {
                 fail(BackupError.BAD_ENUM, "练习来源无效：${session.source}")
             }
             if (session.questions.isEmpty()) fail(BackupError.BAD_INDEX, "练习会话没有题目快照")
@@ -191,6 +192,7 @@ object BackupValidator {
             }
             val snapshotIds = mutableSetOf<String>()
             for (snapshot in session.questions) {
+                if (!snapshot.validOrder()) fail(BackupError.BAD_FIELD, "练习选项顺序无效")
                 val question = questionById[snapshot.questionId]
                     ?: throw BackupException(BackupError.DANGLING_REF, "会话引用了不存在的题目：${snapshot.questionId}")
                 if (snapshot.libraryId != record.id) {
@@ -203,20 +205,17 @@ object BackupValidator {
                     fail(BackupError.DUPLICATE_ID, "同一会话重复包含题目：${snapshot.questionId}")
                 }
             }
-            if (session.status == PracticeStatuses.ACTIVE) {
-                if (session.source == PracticeSources.SINGLE_REVIEW) activeSingleReviews += 1 else activeSessions += 1
-            }
+            if (session.status == PracticeStatuses.ACTIVE && !activeSources.add(session.source))
+                fail(BackupError.BAD_FIELD, "同一题库每种练习只能有一个进行中的进度")
             val draft = session.draft
             if (session.phase != PracticePhases.ANSWERING) {
                 if (draft.selectedKeys.isNotEmpty() || draft.blankAnswers.isNotEmpty() ||
-                    draft.text.isNotEmpty() || draft.referenceRevealed
+                    draft.text.isNotEmpty() || draft.referenceRevealed || draft.uncertain
                 ) {
                     fail(BackupError.BAD_FIELD, "非作答阶段不应保留草稿")
                 }
             }
         }
-        if (activeSessions > 1) fail(BackupError.BAD_FIELD, "同一题库最多只能有一个进行中的练习")
-        if (activeSingleReviews > 1) fail(BackupError.BAD_FIELD, "同一题库最多只能有一个进行中的单题复习")
 
         val answerKeys = mutableSetOf<String>()
         for (backup in answers) {

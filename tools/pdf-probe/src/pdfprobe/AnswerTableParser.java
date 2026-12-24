@@ -9,10 +9,85 @@ import java.util.regex.Pattern;
 public final class AnswerTableParser {
     private static final String LETTER = "A-Za-zＡ-Ｚａ-ｚ";
     private static final Pattern ENTRY = Pattern.compile(
-        "(?:[（(][\\t \u3000]*)?([0-9０-９]{1,4})[\\t \u3000]*(?:[.．、:：)）]|[\\t \u3000]+)[\\t \u3000]*"
-        + "([" + LETTER + "]+(?:[\\t \u3000、,，/]+[" + LETTER + "]+)*|正确|错误|对|错|[√×✓✗✔✘])");
+        "(?:[（(][\\t \u3000]*)?([0-9０-９]{1,5})(?:[\\t \u3000]*[.．、:：)）][\\t \u3000]*|[\\t \u3000]+)"
+        + "([" + LETTER + "]{1,26}(?:[\\t \u3000、,，/]+[" + LETTER + "]{1,26}){0,25}|正确|错误|对|错|[√×✓✗✔✘])");
 
     private AnswerTableParser() {}
+
+    private static final Pattern RANGE = Pattern.compile(
+        "(\\d{1,5})\\s*[-~～—–－至]\\s*(\\d{1,5})[\\s\u3000:：.．、]*([A-Za-z√×✓✗✔✘对错][A-Za-z√×✓✗✔✘对错\\s\u3000、,，]*)");
+
+    /** Range answers only have meaning inside an explicit answer area, never in prose. */
+    public static List<Entry> parseRange(String line) {
+        Matcher row = RANGE.matcher(ascii(line.trim()));
+        if (!row.matches()) return null;
+        int first = Integer.parseInt(row.group(1));
+        int last = Integer.parseInt(row.group(2));
+        String[] groups = row.group(3).split("[\\s\u3000、,，]+");
+        if (groups.length > 1 && groups.length != last - first + 1) return null;
+        String keys = row.group(3).replaceAll("[\\s\u3000、,，]", "");
+        if (first >= last || last - first + 1 != keys.length()) return null;
+        List<Entry> entries = new ArrayList<>();
+        for (int i = 0; i < keys.length(); i++) {
+            entries.add(new Entry(String.valueOf(first + i), String.valueOf(keys.charAt(i))));
+        }
+        return entries;
+    }
+
+    // Keep a legible but uncertain OCR key as a candidate only. The bound question inherits its warning.
+    static boolean canRead(Model.Line line) {
+        return line.reviewReason == null || "ocr_uncertain".equals(line.reviewReason);
+    }
+
+    /** Two rows with named axes, e.g. 题号 1 2 3 / 答案 A BC 对. Keep empty spreadsheet cells. */
+    public static List<Model.Line> grids(List<Model.Line> lines) {
+        List<Model.Line> result = new ArrayList<>();
+        for (int i = 0; i < lines.size(); i++) {
+            Model.Line header = lines.get(i);
+            Model.Line values = i + 1 < lines.size() ? lines.get(i + 1) : null;
+            if (values == null || header.page != values.page || header.answerPage != values.answerPage
+                    || !header.text.trim().startsWith("题号")
+                    || !canRead(header) || !canRead(values)) {
+                result.add(header);
+                continue;
+            }
+            String[] ids = gridCells(header.text);
+            String[] keys = gridCells(values.text);
+            if (ids.length < 2 || ids.length != keys.length || !"题号".equals(ids[0])
+                    || !keys[0].matches("(?:正确|参考|标准)?答案")) {
+                result.add(header);
+                continue;
+            }
+            StringBuilder row = new StringBuilder("答案表：");
+            for (int col = 1; col < ids.length; col++) {
+                if (!ids[col].matches("[0-9]{1,5}") || !keys[col].matches("[a-zA-Z]{1,26}|正确|错误|对|错|[√×✓✗✔✘]")) {
+                    row.setLength(0);
+                    break;
+                }
+                row.append(ids[col]).append('.').append(keys[col]).append(' ');
+            }
+            if (row.length() == 0) result.add(header);
+            else {
+                Model.Line converted = new Model.Line();
+                converted.page = header.page;
+                converted.lineNo = header.lineNo;
+                converted.lastLineNo = values.lineNo;
+                converted.globalIndex = header.globalIndex;
+                converted.reviewReason = header.reviewReason != null ? header.reviewReason : values.reviewReason;
+                converted.text = row.toString().trim();
+                result.add(converted);
+                i++;
+            }
+        }
+        return result;
+    }
+
+    private static String[] gridCells(String row) {
+        String value = ascii(row).trim();
+        String[] cells = value.split(value.contains("\t") ? "\t" : value.matches(".*[,，|｜].*") ? "[,，|｜]" : "[ \u3000]+", -1);
+        for (int i = 0; i < cells.length; i++) cells[i] = cells[i].trim();
+        return cells;
+    }
 
     public static final class Entry {
         public final String number;

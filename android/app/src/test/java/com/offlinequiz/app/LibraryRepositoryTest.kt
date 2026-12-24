@@ -4,6 +4,9 @@ import com.offlinequiz.app.data.LibraryRepository
 import com.offlinequiz.app.data.LibraryStore
 import com.offlinequiz.app.data.PdfArchive
 import com.offlinequiz.app.data.RepositoryException
+import com.offlinequiz.app.importing.ImportCorrections
+import com.offlinequiz.app.model.PracticeEligibility
+import com.offlinequiz.app.model.EligibilityStatus
 import com.offlinequiz.app.model.SaveOutcome
 import com.offlinequiz.app.model.LibraryRecord
 import com.offlinequiz.app.model.LibrarySummary
@@ -24,6 +27,48 @@ import org.junit.Test
 import pdfprobe.Model
 
 class LibraryRepositoryTest {
+
+    @Test fun previewConfirmationIsAtomicAndDoesNotReplaceEvidenceOrGeneratedIds() = runTest {
+        val source = "1. 原题？\nA. 甲 B. 乙\n2. 原题？\nA. 甲 B. 乙"
+        val parsed = TextImportParser.parse(source)
+        val store = FakeStore()
+        val repo = repository(store)
+        val original = ImportCorrections.original(parsed, 1)
+        val edit = original.copy(stem = "修正题干", answers = listOf("B"), confirmed = true,
+            id = "foreign", libraryId = "foreign", originalSentence = "伪造")
+        val id = repo.importLibrary("校对", "draft.txt", 0, parsed.result, sourceText = source,
+            corrections = mapOf(1 to edit))
+        val rows = store.questions.values.sortedBy { it.position }
+        assertEquals(EligibilityStatus.NEEDS_REVIEW, PracticeEligibility.classify(rows[0]))
+        val saved = rows[1]
+        assertEquals(id, saved.libraryId)
+        assertNotEquals("foreign", saved.id)
+        assertEquals("修正题干", saved.stem)
+        assertEquals(original.originalStem, saved.originalStem)
+        assertEquals(original.originalSentence, saved.originalSentence)
+        assertEquals(original.originalReviewReasons, saved.originalReviewReasons)
+        assertEquals(1_000L, saved.confirmedAt)
+        assertEquals(1_000L, saved.editedAt)
+        assertEquals(EligibilityStatus.ELIGIBLE, PracticeEligibility.classify(saved))
+        assertEquals(source, store.libraries.getValue(id).sourceText)
+    }
+
+    @Test fun badOrMisplacedCorrectionCannotPartlySaveTheLibraryOrLeaveAnArchive() = runTest {
+        val parsed = TextImportParser.parse("1. 水果？\nA. 苹果 B. 土豆\n2. 颜色？\nA. 红 B. 蓝")
+        val edit = ImportCorrections.original(parsed, 1).copy(answers = listOf("B"), confirmed = true)
+        val store = FakeStore()
+        val repo = repository(store)
+        for (changes in listOf(mapOf(1 to edit.copy(answers = listOf("Z"))), mapOf(0 to edit), mapOf(3 to edit))) {
+            val file = FakeArchive()
+            try {
+                repo.importLibrary("校对", "draft.pdf", 1, parsed.result, file, corrections = changes)
+                fail("must reject a mismatched or invalid correction")
+            } catch (_: RepositoryException) { }
+            assertEquals(listOf(file.copiedPath), file.deleted)
+            assertTrue(store.libraries.isEmpty())
+            assertTrue(store.questions.isEmpty())
+        }
+    }
 
     @Test
     fun changingOnlyTypeIsSavedAndClearsPreviousConfirmation() = runTest {

@@ -3,6 +3,7 @@ package com.offlinequiz.app.data
 import com.offlinequiz.app.model.BlankSegment
 import com.offlinequiz.app.model.BlankSpan
 import com.offlinequiz.app.model.LearningBlankRef
+import com.offlinequiz.app.model.PageArea
 import com.offlinequiz.app.model.QuizOption
 import com.offlinequiz.app.model.SourceLineRef
 import org.json.JSONArray
@@ -77,12 +78,17 @@ object QuizJson {
         }
     }
 
-    fun encodeSourceLines(lines: List<SourceLineRef>): String {
+    fun encodeSourceLines(lines: List<SourceLineRef>): String = sourceLines(lines, marks = true)
+
+    internal fun encodeLineNumbers(lines: List<SourceLineRef>): String = sourceLines(lines, marks = false)
+
+    private fun sourceLines(lines: List<SourceLineRef>, marks: Boolean): String {
         val array = JSONArray()
         for (line in lines) {
             val item = JSONObject()
             item.put("page", line.page)
             item.put("line", line.line)
+            if (marks) line.area?.let { item.put("area", it.encode()) }
             array.put(item)
         }
         return array.toString()
@@ -92,7 +98,8 @@ object QuizJson {
         val array = JSONArray(text)
         (0 until array.length()).mapNotNull { index ->
             val item = array.optJSONObject(index) ?: return@mapNotNull null
-            SourceLineRef(page = item.optInt("page", 0), line = item.optInt("line", 0))
+            SourceLineRef(page = item.optInt("page", 0), line = item.optInt("line", 0),
+                area = if (item.has("area")) PageArea.decode(item.optString("area")) else null)
         }
     }
 

@@ -15,7 +15,7 @@ data class BackupRows(
 )
 
 @Dao
-interface BackupDao {
+interface BackupDao : PracticeSnapshotReader {
 
     @Query("SELECT * FROM libraries ORDER BY createdAt ASC, id ASC")
     suspend fun libraries(): List<LibraryEntity>
@@ -23,18 +23,18 @@ interface BackupDao {
     @Query("SELECT * FROM questions ORDER BY libraryId ASC, position ASC, id ASC")
     suspend fun questions(): List<QuestionEntity>
 
-    @Query("SELECT * FROM practice_sessions ORDER BY libraryId ASC, createdAt ASC, id ASC")
-    suspend fun sessions(): List<PracticeSessionEntity>
+    @Query(SESSION_ROWS + " ORDER BY libraryId ASC, createdAt ASC, id ASC")
+    suspend fun sessionRows(): List<PracticeSessionEntity>
 
     @Query("SELECT * FROM practice_answers ORDER BY sessionId ASC, position ASC")
     suspend fun answers(): List<PracticeAnswerEntity>
 
-    /** All four queries run in one SQLite transaction/WAL snapshot. */
+    /** All reads, including chunks of long rounds, share one SQLite transaction/WAL snapshot. */
     @Transaction
     suspend fun readAll(): BackupRows = BackupRows(
         libraries = libraries(),
         questions = questions(),
-        sessions = sessions(),
+        sessions = sessionRows().map { completeSession(it) },
         answers = answers()
     )
 

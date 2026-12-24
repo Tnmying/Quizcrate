@@ -5,10 +5,12 @@ package com.offlinequiz.app.model
 object PracticeModes {
     const val SEQUENTIAL = "sequential"
     const val RANDOM = "random"
+    const val SMART = "smart"
 
     fun label(mode: String): String = when (mode) {
         SEQUENTIAL -> "顺序"
         RANDOM -> "随机"
+        SMART -> "智能"
         else -> "练习"
     }
 }
@@ -55,7 +57,9 @@ data class PracticeQuestionSnapshot(
     val answers: List<String>,
     val acceptableAnswers: List<List<String>>,
     val referenceAnswer: String?,
-    val editedAt: Long?
+    val editedAt: Long?,
+    /** Original keys in display order. Empty means the original layout. */
+    val optionOrder: List<String> = emptyList()
 ) {
     val typeLabel: String get() = QuestionTypes.label(type)
 }
@@ -64,19 +68,22 @@ data class PracticeDraft(
     val selectedKeys: List<String> = emptyList(),
     val blankAnswers: List<String> = emptyList(),
     val text: String = "",
-    val referenceRevealed: Boolean = false
+    val referenceRevealed: Boolean = false,
+    val uncertain: Boolean = false
 ) {
     fun toUserAnswer(): PracticeUserAnswer = PracticeUserAnswer(
         selectedKeys = selectedKeys,
         blankAnswers = blankAnswers,
-        text = text
+        text = text,
+        uncertain = uncertain
     )
 }
 
 data class PracticeUserAnswer(
     val selectedKeys: List<String> = emptyList(),
     val blankAnswers: List<String> = emptyList(),
-    val text: String = ""
+    val text: String = "",
+    val uncertain: Boolean = false
 )
 
 data class PracticeRecordedAnswer(
@@ -116,7 +123,7 @@ data class PracticeSessionRecord(
     val createdAt: Long,
     val updatedAt: Long,
     val completedAt: Long?,
-    /** [PracticeSources.NORMAL] or [PracticeSources.WRONGBOOK]. */
+    /** Sessions in different sources can be resumed independently. */
     val source: String = PracticeSources.NORMAL
 ) {
     val total: Int get() = questions.size
@@ -155,6 +162,15 @@ data class PracticeResultSummary(
     val skipped: Int
 ) {
     val totals: PracticeTotals get() = PracticeTotals(automaticCorrect + remembered, automaticIncorrect + forgotten)
+
+    fun plusAnswer(answer: PracticeRecordedAnswer): PracticeResultSummary = copy(
+        answered = answered + 1,
+        automaticCorrect = automaticCorrect + if (answer.result == PracticeResults.CORRECT) 1 else 0,
+        automaticIncorrect = automaticIncorrect + if (answer.result == PracticeResults.INCORRECT) 1 else 0,
+        remembered = remembered + if (answer.result == PracticeResults.REMEMBERED) 1 else 0,
+        forgotten = forgotten + if (answer.result == PracticeResults.FORGOTTEN) 1 else 0,
+        skipped = skipped + if (answer.result == PracticeResults.SKIPPED) 1 else 0
+    )
 
     companion object {
         fun fromAnswers(total: Int, answers: List<PracticeRecordedAnswer>): PracticeResultSummary {

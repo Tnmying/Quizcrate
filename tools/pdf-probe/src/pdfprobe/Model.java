@@ -34,6 +34,8 @@ public final class Model {
 
     public static final class Line {
         public int page;
+        /** Original key page, even after an Android import maps the row to an archived text line. */
+        public int answerPage;
         public int lineNo;
         public int globalIndex;
         public float x0;
@@ -44,6 +46,14 @@ public final class Model {
         public float fontSize;
         public boolean footer;
         public String text;
+        // Imported spreadsheet rows and paragraphs without a PDF coordinate system.
+        public String rowSection;
+        public String rowType;
+        public String expectedStem;
+        public boolean inferredNumber;
+        public int lastLineNo;
+        public String reviewReason;
+        public boolean marked;
         public final List<Glyph> glyphs = new ArrayList<>();
     }
 
@@ -149,6 +159,7 @@ public final class Model {
         public String type;
         public String sectionTitle;
         public String originalNumber;
+        public boolean inferredNumber;
         public Integer numberValue;
         public String stem;
         public String stemWithAnswer;
@@ -168,12 +179,15 @@ public final class Model {
     public static final class Section {
         public String type;
         public String title;
+        public boolean rows;
         public int page;
         public int count;
     }
 
     public static final class Anomaly {
         public String type;
+        /** Supplemental pages have their own numbering, independent of the question paper. */
+        public boolean supplement;
         public String section;
         public Integer number;
         public Integer page;
