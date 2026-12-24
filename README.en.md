@@ -2,80 +2,85 @@
 
 [简体中文](README.md) | **English**
 
-Quizcrate turns study PDFs into a question bank you can take with you. Import a **text-layer PDF, TXT file, or pasted text with reference answers** to review the extracted questions, practice, revisit mistakes, and keep your learning history offline on your Android phone.
+Quizcrate is an offline practice app for Android. Import your own questions, check the answers, practice and revisit mistakes.
 
-No account, server, online AI, or runtime model is required. The app does not request network permission. Requires **Android 10 (API 29) or later**.
+Requires **Android 10 (API 29) or later**. The app needs no account and requests no network permission.
 
 The project documentation is available in Chinese and English. **The app interface and bundled sample PDF are currently in Chinese.** The documentation language switch does not change the app's language.
 
-## Current status
+## Downloads and versions
 
-The release-signed **v0.3.0 · Mixed import and recognition improvements** preview is available on GitHub. It adds TXT/paste import, automatic mixed question types, scoped answer tables, and fill-answer alternatives. See the [release comparison](docs/releases/0.3.0.md) and [format guide](docs/IMPORT_FORMATS.en.md).
+**[Download the v0.3.0 preview APK](https://github.com/Tnmying/Quizcrate/releases/download/v0.3.0/Quizcrate-0.3.0.apk)** · [Release notes](https://github.com/Tnmying/Quizcrate/releases/tag/v0.3.0) · [v0.3.0 changes](docs/releases/0.3.0.md#english)
 
-**[Download the Android APK](https://github.com/Tnmying/Quizcrate/releases/download/v0.3.0/Quizcrate-0.3.0.apk)** · [Release notes](https://github.com/Tnmying/Quizcrate/releases/tag/v0.3.0)
+Open the signed APK on your Android phone and follow the installation prompts. **To try scanned documents or custom practice, build from `main`.**
 
-Download and open the APK on your Android phone, then follow the installation prompts. Requires Android 10 or later.
+| Feature | Published v0.3.0 APK | Additions on `main` (unreleased) |
+| --- | --- | --- |
+| Import | Text-layer PDFs, TXT and pasted text with mixed question types | Offline OCR for scans and photos, DOCX, XLSX, CSV and separate answer keys |
+| Proofreading | Edit questions, change types and inspect the source | Review flagged items in sequence and compare two readings with the source image |
+| Practice | Sequential or random rounds, saved progress and mistake review | Custom sets, separate drafts, answer sheets, retries and spaced review |
+| Backups | Reads formats 1 and 2 | Reads formats 1–4 and preserves the new practice data |
 
-**v0.2.0** adds a blue-and-white interface, a glass question-box icon, practice resumption from the home screen, an overview of learning history, previous-question review, and question search. An in-place upgrade from the signed v0.1.0 APK on Android 16 preserved the sample question bank and completed practice records.
+## Features on `main`
 
-New feature development is on hold after this release. Supported inputs and limitations are listed below.
-
-## Features
-
-- **Text question banks**: import PDF, TXT, or pasted text with automatic mixed-type detection; preview, name, and save multiple banks. Supports single choice, multiple choice, true/false, fill-in-the-blank, and short-answer questions.
-- **Corrections when needed**: practice questions directly when no issues are detected. Missing or ambiguous answers are flagged for review. Edit questions, options, answers, and blank positions, and view the source PDF page or original text.
-- **Sequential and random practice**: save progress and drafts. Corrections apply to new sessions; existing sessions and history retain their original question snapshots.
-- **Skip or peek**: skipping moves to the next question without affecting answered-question totals or accuracy. Peeking at an answer is recorded as incorrect and included in mistake review.
-- **Grading and self-assessment**: single choice and true/false use the reference answer; multiple choice requires an exact option match. Fill-in-the-blank supports acceptable alternatives. Fill-in-the-blank and short answers also support answering mentally and then marking an answer as remembered or not remembered. Short-answer text similarity is only a comparison aid, not automatic grading.
-- **Mistake review**: filter pending review or all historical mistakes, retry a batch, or tap a card to practice just one question. Single-question review preserves the existing full session and draft. A correct answer or a remembered self-assessment updates review status without deleting past mistakes.
-- **Statistics**: correct/remembered and incorrect/not remembered are grouped. Answered-question totals and completed regular rounds are separate. Finishing a regular round counts as one pass even if some questions were skipped; single-question review does not count as a full-bank pass.
-- **Navigation for large banks**: search by question or option text, drag the side slider, and return from editing without losing the list position.
-- **Local backup and restore**: export banks, practice history, drafts, and available source PDFs/text. Preview a backup before restoring it as a separate copy, without overwriting existing banks.
+- **Import**　Choose a file or paste questions. Preview all five question types, filter issues, add an answer key and inspect the source before saving.
+- **Quick review**　Open the review queue or tap any question in the preview. Compare the highlighted readings with the source crop or original text. Flagged questions can be saved for later and stay out of practice until confirmed.
+- **Practice and selection**　Choose a full sequential or random round, or build a custom set by size, chapter, type, original question number, keyword and practice history. Smart mode mixes due items with new and older material. Option shuffling is off by default.
+- **Resume practice**　Full rounds, custom sets, batch reviews and retries keep separate drafts. Home shows the latest round. Other rounds can be resumed from their bank. Edits only affect future sessions.
+- **Skip or peek**　Skipping moves to the next question without affecting answered-question totals or accuracy. Peeking at an answer is recorded as incorrect and included in mistake review.
+- **Grading and self-assessment**　Single choice and true/false use the reference answer. Multiple choice requires an exact option match. Fill-in questions accept alternatives. For fill-in and short answers, you can answer mentally and then rate your recall. Short-answer text similarity helps you compare your answer with the reference.
+- **Spaced review**　See items due today, unresolved errors or all past mistakes. Search and practice just the matches. A same-day correction schedules a check tomorrow. Successful reviews on different days extend the interval. Marking an answer as uncertain schedules a check even when it is correct.
+- **Answer sheet**　Inspect the original choices and answers, retry mistakes or return to skipped items after a round. Feedback distinguishes missed and extra choices and checks each blank. Reopen the latest full, custom or batch review result from the bank's statistics.
+- **Statistics**　Correct answers and successful recall count together, as do incorrect answers and failed recall. Only completed full-bank rounds count as passes. Skipped items do not count toward answered-question totals.
+- **Navigation for large banks**　Search by question or option text, drag the side slider and return from editing without losing the list position.
+- **Local backup and restore**　Export banks, practice history, drafts and available sources. Restore as a separate copy. Backups using the new practice features require a reader supporting format 4.
 
 ## Supported files and question formats
 
 | Input | Supported content |
 | --- | --- |
-| PDF (`.pdf`) | Extractable text layer; single-column layouts recommended |
-| TXT (`.txt`) | UTF-8, BOM-marked UTF-16; manual GB18030 in advanced options |
-| Pasted text | Existing questions and reference answers, no file required |
+| PDF | Extractable text, underlined answers, clearly separated columns and automatic offline OCR for scanned pages |
+| Pictures | Select one or more JPEG, PNG or WebP files. Zoom into the source pages before or after saving. |
+| Word / WPS | DOCX paragraphs, common automatic lists and tables |
+| Spreadsheets | XLSX worksheets, CSV, TSV and pasted cells with combined or separate options |
+| Text and paste | TXT, simple Markdown, Aiken, labeled front/back cards, basic JSON and JSONL |
+| Answer keys | Add a second file or paste keys in the preview. Matching uses chapters, types and question numbers. |
 
 A document can mix **single choice, multiple choice, true/false, fill-in-the-blank, and short answer**. Detection is automatic; no bank-wide type selection is required. Number questions, place options on separate lines, and label answers with `答案：` or `正确答案：`. Type labels are optional. Per-question answers and numbered answer tables are supported. Use `\` between alternatives for one blank and `||` between different blanks.
 
-TXT/pasted text is limited to **512 KiB and 20,000 lines**, including a decoded UTF-8 size check. Material must contain existing questions and reference answers; the app does not generate questions from textbooks.
+Each input file is limited to 32 MiB. Text records together can use **512 KiB and 20,000 lines**. The primary PDF is stored separately. Up to 50 photos can be combined into a source PDF of at most 32 MiB. Supply existing questions and add missing answers in the preview or editor.
 
-**Not supported:** scanned/encrypted PDFs, photos, image/formula questions, OCR, or direct Word (`.doc/.docx`), Excel (`.xls/.xlsx`), CSV, and PPT import. Existing text questions can be rearranged as TXT. Complex columns/tables may need correction.
+Save legacy DOC / XLS files as DOCX / XLSX first. PPT and encrypted documents are unsupported. Check handwriting, diagrams, formulas and blurry photos against the originals.
 
-See the [full guide and examples](docs/IMPORT_FORMATS.en.md) or use the [five-question template](examples/offlinequiz-import-template.txt).
+See the [format guide](docs/IMPORT_FORMATS.en.md) and the five-question [text](examples/offlinequiz-import-template.txt) and [CSV](examples/offlinequiz-table.csv) templates.
 
 ## Getting started
 
-1. Prepare a text-layer PDF, TXT, or text to paste with reference answers; try the [five-question template](examples/offlinequiz-import-template.txt), or try the original [seven-question sample](examples/offlinequiz-example.pdf).
-2. Open import from the Study tab, choose a file or paste text, review the result, and save it with a name.
-3. Correct missing or uncertain answers flagged as needing attention. Other questions can be practiced directly.
-4. Start sequential or random practice, then check statistics and mistakes. Tap a mistake card for single-question review.
+1. Prepare a PDF, photos or another question file. Try the [five-question template](examples/offlinequiz-import-template.txt), or try the original [seven-question sample](examples/offlinequiz-example.pdf).
+2. Open import from the Study tab and select a file or paste text. Check the question count, types and answers. Use “补充答案” to add a separate key.
+3. Tap “开始校对” to review flagged questions and confirm corrections. Tap “保存到本地” to save the bank. You can finish reviewing questions in “题目管理” later.
+4. Choose sequential, random or custom practice. Review the answer sheet after a round or open the mistake list to see what is due today.
 5. Open “备份与恢复” (Backup and restore) under “我的” (Profile) to save your data to a location you choose. **Backups are not encrypted** and should be stored carefully.
 
 The sample has seven questions, including one deliberately missing an answer to demonstrate editing. Its answers and expected parsing output are in the [sample guide](examples/README.en.md).
 
 ## Import and data limitations
 
-- Requires a PDF text layer. There is no OCR support; scanned PDFs, image questions, and formula questions are not supported. Complex layouts may need manual correction, and arbitrary PDFs are not guaranteed to parse correctly.
+- Photograph the entire page, including the numbers, options and answers. Check question counts and page order. Practice uses text. Diagrams remain visible on the source pages.
 - Parsing relies on layout markers such as question numbers, options, answers in parentheses, true/false symbols, underlines, and the Chinese “参考答案” reference-answer marker. Uncertain content is flagged, not invented. An English README does not imply verified support for arbitrary English PDF layouts.
 - Fill-in questions support PDF underlines and explicit blanks. Use `\` between alternatives for one blank and `||` between different blanks; see the [format guide](docs/IMPORT_FORMATS.en.md).
 - Short-answer text similarity measures character 2/3-gram overlap. It does not understand meaning and is not an accuracy score.
 - Selected PDFs are copied to private app storage; the original file is not deleted. There is no account synchronization, so export backups yourself.
 - Backups are unencrypted ZIP files. A failing document provider may leave a partial export; the app reports the failure.
-- Database schema version is 4; backup format version is 2. Format-1 backups remain readable. New backups include text sources and cannot be read by v0.2.0 or older readers. Back up before upgrading; do not uninstall the official app. Matching package/signature APKs support in-place upgrades; test builds have separate data.
-- Source code and installation packages are provided separately. Download release-signed APKs from [GitHub Releases](https://github.com/Tnmying/Quizcrate/releases).
+- Back up before upgrading. v0.3.0 cannot restore formats 3 or 4. Even format 2 requires a newer build if a text source exceeds 256 KiB or a session record exceeds 2 MiB. See [backup and restore](docs/ARCHITECTURE.en.md#backup-and-restore).
 
 ## Building from source
 
-Download the [v0.3.0 source snapshot](https://github.com/Tnmying/Quizcrate/archive/faa73d0b193d56c58e377edbe8b37770077d6b9a.zip). The release’s `v0.3.0` tag still points to the older commit used when uploading the APK, so its automatic source archives do not yet match this version. Use this snapshot or the current `main` branch.
+Use `main` for the development build. For the code matching the published APK, download the [v0.3.0 source snapshot](https://github.com/Tnmying/Quizcrate/archive/faa73d0b193d56c58e377edbe8b37770077d6b9a.zip). The `v0.3.0` tag still points to an earlier commit, so GitHub’s automatic release archives lack the changes from that version.
 
-Application source is updated to v0.3.0 (version code 31). Release APKs use the maintainer’s private signing key; a locally built debug APK cannot replace the release-signed app in place.
+The development build still uses version 0.3.0 (code 31). The default debug build uses the same application ID and a different signing key, so it cannot replace the signed release. Keep the official app installed and use an emulator or a separate test device.
 
-Requires **JDK 21**, Android SDK **platform 36 / build-tools 36.0.0**. The repository includes the Gradle **8.13** wrapper and uses AGP **8.13.2** and Kotlin **2.2.21**. The first build needs network access to download Gradle/Maven dependencies; the app itself runs offline.
+Requires **JDK 21**, Android SDK **platform 36 / build-tools 36.0.0**. The repository includes the Gradle **8.13** wrapper and uses AGP **8.13.2** and Kotlin **2.2.21**. The first build downloads the build dependencies and two PP-OCRv6 archives. Gradle verifies their SHA-256 digests and bundles the models and labels in the APK for offline use.
 
 Run the following in Windows PowerShell from the repository root, replacing the JDK and SDK paths with your own. These variables apply only to the current terminal process:
 
@@ -112,7 +117,7 @@ See [third-party notices](THIRD_PARTY_NOTICES.en.md) and [original license texts
 ```text
 android/           Kotlin + Jetpack Compose + Room app, tests, and schemas
 tools/             Build scripts, shared PDF parser, and regression tests
-examples/          Sample PDF, generator, expected results, TXT template and examples
+examples/          Sample PDF, generator, expected results, TXT and CSV templates
 docs/              Architecture, import formats, release notes, icon assets and licenses
 ```
 

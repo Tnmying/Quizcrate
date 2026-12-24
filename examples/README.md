@@ -1,8 +1,10 @@
 # 自制五题型示例
 
+**简体中文** | [English](README.en.md)
+
 v0.3.0 可导入[五题模板](offlinequiz-import-template.txt)，混合识别五种题型，第 4 题含两个空、每空两种可接受答案。另有[混合文本](offlinequiz-mixed-example.txt)、[分区答案表](offlinequiz-section-answers-example.txt)示例。详见[导入规范](../docs/IMPORT_FORMATS.md)。
 
-**简体中文** | [English](README.en.md)
+从 `main` 构建的开发版可直接选择[五题 CSV 表格](offlinequiz-table.csv)，也可复制整张表连同列名粘贴。预期五类题各 1 道、待校对 0 道。前 3 题答案依次为 B、AC、对，第 4 题有两空，第 5 题自行评估。
 
 这份小型示例覆盖五种题型，可用于检查导入、解析、练习和备份流程，不摘录真实题库。
 

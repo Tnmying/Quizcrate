@@ -4,7 +4,9 @@
 
 题匣使用 Kotlin、Jetpack Compose 和 Room 开发。应用包名为 `com.offlinequiz.app`，支持 Android 10（API 29）及以上，compileSdk/targetSdk 为 36。
 
-当前公开 APK 与应用源码为 **v0.3.0**（内部版本号 31），支持文字型 PDF、TXT 和粘贴文本的混合题型导入。Room schema 4，备份格式 2（可读取格式 1）。[正式签名 APK 与发布说明](https://github.com/Tnmying/Quizcrate/releases/tag/v0.3.0) · [导入格式规范](../docs/IMPORT_FORMATS.md)
+[公开 APK](https://github.com/Tnmying/Quizcrate/releases/tag/v0.3.0) 为 **v0.3.0**（内部版本号 31）。`main` 暂时沿用这个版本号，包含尚未发布的[多格式导入与离线 OCR](../docs/IMPORT_FORMATS.md)、快速校对、自定义组卷、答题卡和间隔复习。
+
+Room schema 仍为 4。当前源码能读取备份格式 1–4，按内容导出为格式 2、3 或 4。详见[备份与恢复](../docs/ARCHITECTURE.md#备份与恢复)。
 
 ## 构建环境
 
@@ -13,7 +15,7 @@
 - Gradle 8.13 wrapper、AGP 8.13.2
 - Kotlin 2.2.21、KSP 2.2.21-2.0.5
 
-首次构建需要联网下载依赖；缓存齐全后可以加 `--offline`。手机运行不需要网络。
+首次构建需要联网。`stageOcrModels` 通过 Gradle 从 Paddle 官方下载两份 PP-OCRv6 归档并核对 SHA-256，提取模型和字表到生成目录。缓存齐备后可加 `--offline`。手机端无需网络或额外模型包。
 
 从项目根目录运行以下 PowerShell 命令，并将 JDK/SDK 路径换成本机的实际位置：
 
@@ -47,12 +49,16 @@ powershell.exe -NoProfile -ExecutionPolicy Bypass -File tools/android-release.ps
 ## 测试
 
 - `app/src/test/`：JVM 逻辑、服务、控制器与会话测试。
-- `app/src/androidTest/`：Android Room、迁移、事务、备份、PDF 存储等设备自动化测试。
+- `app/src/androidTest/`：Room、迁移、事务、备份、文档导入、扫描识别和练习进度等设备自动化测试。
 - `tools/pdf-probe/run-tests.ps1`：共享 PDF 解析器的合成回归；没有私有样本时跳过私有样本部分。
 
-白蓝改版 v0.2.0（内部版本号 30）的发布构建通过 304 项 JVM 测试、Android 16 上的 28 项仪器测试及 Release Lint（0 错误、15 警告、2 提示）。覆盖安装检查使用项目自制题库，升级后核对了题目、待校对状态及已结束的练习记录。
+在项目根目录运行两种构建的单元测试、打包和 Release Lint，另可编译设备测试包。
 
-连接测试设备后，可执行：
+```powershell
+& ./android/gradlew.bat --project-dir ./android :app:testDebugUnitTest :app:testReleaseUnitTest :app:assembleDebug :app:assembleRelease :app:lintRelease :app:assembleDebugAndroidTest
+```
+
+默认调试包与正式包同名，签名不同。请在单独的测试设备或模拟器上运行仪器测试。
 
 ```powershell
 & ./android/gradlew.bat --project-dir ./android :app:connectedDebugAndroidTest

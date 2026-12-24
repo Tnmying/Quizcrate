@@ -1,8 +1,10 @@
 # Original five-type question sample
 
+[简体中文](README.md) | **English**
+
 v0.3.0 supports the [five-question template](offlinequiz-import-template.txt), with all five types and two alternatives per blank in question 4. See the [format guide](../docs/IMPORT_FORMATS.en.md), [mixed example](offlinequiz-mixed-example.txt), and [sectioned answer table](offlinequiz-section-answers-example.txt).
 
-[简体中文](README.md) | **English**
+Build from `main` to import the [five-question CSV](offlinequiz-table.csv) as a file or paste the cells with column names. Expect one question of each type, with none pending. The first three keys are B, AC and true. Question 4 has two blanks. Question 5 uses self-assessment.
 
 This small, original sample covers all five question types and can be used to check import, parsing, practice, and backup. It contains no excerpts from private question banks. **The PDF and expected answer strings are in Chinese.**
 

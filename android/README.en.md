@@ -4,7 +4,9 @@
 
 Quizcrate uses Kotlin, Jetpack Compose, and Room. The application ID is `com.offlinequiz.app`; minimum Android version is 10 (API 29), with compileSdk/targetSdk 36.
 
-The public APK and application source are **v0.3.0** (version code 31), with mixed-type import from text-layer PDFs, TXT, and pasted text. Room schema 4; backup format 2 (reads format 1). [Release-signed APK and notes](https://github.com/Tnmying/Quizcrate/releases/tag/v0.3.0) · [Import format guide](../docs/IMPORT_FORMATS.en.md)
+The [public APK](https://github.com/Tnmying/Quizcrate/releases/tag/v0.3.0) is **v0.3.0** (version code 31). The `main` branch still uses that version number. It adds [document import and offline OCR](../docs/IMPORT_FORMATS.en.md), quick proofreading, custom practice, answer sheets and spaced review. These features have yet to ship in an APK.
+
+Room stays at schema 4. The reader accepts backup formats 1–4. The writer chooses format 2, 3 or 4 based on the data. See [backup and restore](../docs/ARCHITECTURE.en.md#backup-and-restore).
 
 ## Build environment
 
@@ -13,7 +15,7 @@ The public APK and application source are **v0.3.0** (version code 31), with mix
 - Gradle 8.13 wrapper and AGP 8.13.2
 - Kotlin 2.2.21 and KSP 2.2.21-2.0.5
 
-The first build requires network access for dependencies. Once cached, add `--offline` if needed. The app runs without network access.
+The first build needs network access. Gradle retrieves two PP-OCRv6 archives from Paddle. `stageOcrModels` checks their SHA-256 digests and stages the models and labels in the generated assets directory. With cached dependencies, use `--offline`. The installed app works offline immediately.
 
 Run from the repository root in PowerShell, replacing the paths with your local JDK and SDK:
 
@@ -47,12 +49,16 @@ Old debug builds and the release APK use different signing certificates. Export 
 ## Tests
 
 - `app/src/test/`: JVM logic, services, controllers, and session tests.
-- `app/src/androidTest/`: device automation for Room, migrations, transactions, backups, and PDF storage.
+- `app/src/androidTest/` covers Room, migrations, transactions, backups, document import, OCR and practice progress on a device.
 - `tools/pdf-probe/run-tests.ps1`: synthetic parser regression tests; private-sample checks are skipped when the sample is absent.
 
-For the blue-and-white v0.2.0 update (version code 30), all 304 JVM tests and 28 instrumentation tests passed. Instrumentation ran on Android 16. Release Lint reported 0 errors, 15 warnings, and 2 hints. An in-place upgrade using the project sample preserved the questions, their review status, and completed practice records.
+Run both unit test suites, build both variants, run Release Lint and compile the instrumentation APK from the repository root.
 
-With a test device connected:
+```powershell
+& ./android/gradlew.bat --project-dir ./android :app:testDebugUnitTest :app:testReleaseUnitTest :app:assembleDebug :app:assembleRelease :app:lintRelease :app:assembleDebugAndroidTest
+```
+
+The default debug and release builds share an application ID but use different signing keys. Run instrumentation tests on a dedicated test device or emulator.
 
 ```powershell
 & ./android/gradlew.bat --project-dir ./android :app:connectedDebugAndroidTest
