@@ -4,9 +4,9 @@
 
 题匣使用 Kotlin、Jetpack Compose 和 Room 开发。应用包名为 `com.offlinequiz.app`，支持 Android 10（API 29）及以上，compileSdk/targetSdk 为 36。
 
-[公开 APK](https://github.com/Tnmying/Quizcrate/releases/tag/v0.3.0) 为 **v0.3.0**（内部版本号 31）。`main` 暂时沿用这个版本号，包含尚未发布的[多格式导入与离线 OCR](../docs/IMPORT_FORMATS.md)、快速校对、自定义组卷、答题卡和间隔复习。
+[v0.4.0 发布页](https://github.com/Tnmying/Quizcrate/releases/tag/v0.4.0)提供签名 APK（内部版本号 35）。与 v0.3.0 相比，本版新增[多格式导入与离线 OCR](../docs/IMPORT_FORMATS.md)、快速校对、自定义组卷、答题卡和间隔复习。
 
-Room schema 仍为 4。当前源码能读取备份格式 1–4，按内容导出为格式 2、3 或 4。详见[备份与恢复](../docs/ARCHITECTURE.md#备份与恢复)。
+Room schema 仍为 4。v0.4.0 能读取备份格式 1–4，按内容导出为格式 2、3 或 4。v0.3.0 只能读取格式 1、2，且对文字来源和单轮练习记录有更小的容量限制。详见[备份与恢复](../docs/ARCHITECTURE.md#备份与恢复)。
 
 ## 构建环境
 

@@ -4,9 +4,9 @@
 
 Quizcrate uses Kotlin, Jetpack Compose, and Room. The application ID is `com.offlinequiz.app`; minimum Android version is 10 (API 29), with compileSdk/targetSdk 36.
 
-The [public APK](https://github.com/Tnmying/Quizcrate/releases/tag/v0.3.0) is **v0.3.0** (version code 31). The `main` branch still uses that version number. It adds [document import and offline OCR](../docs/IMPORT_FORMATS.en.md), quick proofreading, custom practice, answer sheets and spaced review. These features have yet to ship in an APK.
+The [v0.4.0 release](https://github.com/Tnmying/Quizcrate/releases/tag/v0.4.0) includes the signed APK (version code 35). Compared with v0.3.0, it adds [document import and offline OCR](../docs/IMPORT_FORMATS.en.md), quick proofreading, custom practice, answer sheets and spaced review.
 
-Room stays at schema 4. The reader accepts backup formats 1–4. The writer chooses format 2, 3 or 4 based on the data. See [backup and restore](../docs/ARCHITECTURE.en.md#backup-and-restore).
+Room stays at schema 4. v0.4.0 reads backup formats 1–4 and writes format 2, 3 or 4 based on the data. v0.3.0 reads only formats 1 and 2 and has lower limits for text sources and session records. See [backup and restore](../docs/ARCHITECTURE.en.md#backup-and-restore).
 
 ## Build environment
 

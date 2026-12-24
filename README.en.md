@@ -2,26 +2,26 @@
 
 [简体中文](README.md) | **English**
 
-Quizcrate is an offline practice app for Android. Import your own questions, check the answers, practice and revisit mistakes.
+Quizcrate is an offline practice app for Android. Import PDFs, photos, Word documents or spreadsheets, or paste your questions. Check the recognized text, build custom practice sets, review your answers and revisit mistakes on a schedule.
 
 Requires **Android 10 (API 29) or later**. The app needs no account and requests no network permission.
 
 The project documentation is available in Chinese and English. **The app interface and bundled sample PDF are currently in Chinese.** The documentation language switch does not change the app's language.
 
-## Downloads and versions
+## Download v0.4.0
 
-**[Download the v0.3.0 preview APK](https://github.com/Tnmying/Quizcrate/releases/download/v0.3.0/Quizcrate-0.3.0.apk)** · [Release notes](https://github.com/Tnmying/Quizcrate/releases/tag/v0.3.0) · [v0.3.0 changes](docs/releases/0.3.0.md#english)
+**[Download the Android preview APK](https://github.com/Tnmying/Quizcrate/releases/download/v0.4.0/Quizcrate-0.4.0.apk)** · [GitHub release](https://github.com/Tnmying/Quizcrate/releases/tag/v0.4.0) · [Release notes](docs/releases/0.4.0.md#english)
 
-Open the signed APK on your Android phone and follow the installation prompts. **To try scanned documents or custom practice, build from `main`.**
+Open the signed APK on your Android phone and follow the installation prompts. If you already use a signed release, export a backup under “我的 → 备份与恢复” and install over the existing app. **Do not uninstall first.** The APK includes the OCR models and works offline from first use.
 
-| Feature | Published v0.3.0 APK | Additions on `main` (unreleased) |
+| Feature | v0.3.0 | New in v0.4.0 |
 | --- | --- | --- |
 | Import | Text-layer PDFs, TXT and pasted text with mixed question types | Offline OCR for scans and photos, DOCX, XLSX, CSV and separate answer keys |
 | Proofreading | Edit questions, change types and inspect the source | Review flagged items in sequence and compare two readings with the source image |
 | Practice | Sequential or random rounds, saved progress and mistake review | Custom sets, separate drafts, answer sheets, retries and spaced review |
 | Backups | Reads formats 1 and 2 | Reads formats 1–4 and preserves the new practice data |
 
-## Features on `main`
+## Features
 
 - **Import**　Choose a file or paste questions. Preview all five question types, filter issues, add an answer key and inspect the source before saving.
 - **Quick review**　Open the review queue or tap any question in the preview. Compare the highlighted readings with the source crop or original text. Flagged questions can be saved for later and stay out of practice until confirmed.
@@ -76,9 +76,9 @@ The sample has seven questions, including one deliberately missing an answer to 
 
 ## Building from source
 
-Use `main` for the development build. For the code matching the published APK, download the [v0.3.0 source snapshot](https://github.com/Tnmying/Quizcrate/archive/faa73d0b193d56c58e377edbe8b37770077d6b9a.zip). The `v0.3.0` tag still points to an earlier commit, so GitHub’s automatic release archives lack the changes from that version.
+Download the [v0.4.0 source archive](https://github.com/Tnmying/Quizcrate/archive/refs/tags/v0.4.0.zip) or check out the `v0.4.0` tag. For v0.3.0, use the [matching snapshot](https://github.com/Tnmying/Quizcrate/archive/faa73d0b193d56c58e377edbe8b37770077d6b9a.zip) because the older tag points to an earlier commit.
 
-The development build still uses version 0.3.0 (code 31). The default debug build uses the same application ID and a different signing key, so it cannot replace the signed release. Keep the official app installed and use an emulator or a separate test device.
+v0.4.0 uses version code 35. The default debug build uses the same application ID and a different signing key, so it cannot replace the signed release. Keep the official app installed and use an emulator or a separate test device.
 
 Requires **JDK 21**, Android SDK **platform 36 / build-tools 36.0.0**. The repository includes the Gradle **8.13** wrapper and uses AGP **8.13.2** and Kotlin **2.2.21**. The first build downloads the build dependencies and two PP-OCRv6 archives. Gradle verifies their SHA-256 digests and bundles the models and labels in the APK for offline use.
 

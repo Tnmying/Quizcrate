@@ -4,9 +4,9 @@
 
 Choose a file or paste questions on the import page. Review the question count, check the answer key, and use “只看异常” to filter issues before saving. The app imports existing questions and leaves missing answers for review.
 
-The published v0.3.0 APK supports text-layer PDFs, TXT and pasted text. Try the [five-question TXT template](../examples/offlinequiz-import-template.txt). Build from `main` for scans, photos, Office files, tables, structured text, separate answer keys and quick proofreading. Try the [CSV template](../examples/offlinequiz-table.csv) with that build. The UI is in Chinese.
+**New in v0.4.0**　Offline OCR for scanned PDFs and photos, DOCX, XLSX, tables, structured text, separate answer keys and quick proofreading. Try the [five-question CSV template](../examples/offlinequiz-table.csv) to import a table. Text-layer PDFs, TXT and pasted text still work as in v0.3.0. See the [five-question TXT template](../examples/offlinequiz-import-template.txt). The UI is in Chinese.
 
-| Source | What the preview can read |
+| Source | What v0.4.0 can read |
 | --- | --- |
 | PDF | Extractable text and underline marks take priority. Scanned pages use offline OCR. Two-column pages need a clear gutter and separate numbering. |
 | Images | JPEG, PNG, WebP, BMP and static GIF. HEIC, HEIF and AVIF depend on the device decoder. |
@@ -55,7 +55,7 @@ Use `4-8 BCADB` for consecutive single-choice keys. The number of letters must e
 
 1. Tap “开始校对” to review flagged questions or tap any question to edit it. Check the source crop or text. The answer key has its own page numbers, including blank pages.
 2. Compare highlighted differences between readings. “采用备选” applies a suggestion only to the draft when the field is unambiguous. Check it before tapping “确认并继续” or “确认” on the last question.
-3. Use “稍后” to defer a question or reopen a correction and tap “还原” to revert it. Replacing or removing the answer file retains corrections and asks for confirmation again if the key conflicts.
+3. If another flagged question follows, tap “稍后” before editing to skip ahead. Reopen a correction and tap “还原” to revert it. Replacing or removing the answer file retains corrections and asks for confirmation again if the key conflicts.
 4. Tap “保存到本地” to save. Flagged questions stay out of practice until confirmed. The app keeps location marks in the primary document. Supplemental images are available during preview. Only the page-labelled transcript is saved.
 
 ## Limits and storage
