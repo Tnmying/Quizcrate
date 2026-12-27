@@ -90,7 +90,7 @@ foreach ($task in $commands) {
     if ($exit -ne 0) { throw "Gradle task $task failed with exit code $exit" }
 }
 
-$apk = Join-Path $androidDir "app\build\outputs\apk\debug\app-debug.apk"
+$apk = Join-Path $androidDir "app\build\outputs\apk\debug\app-universal-debug.apk"
 if (-not (Test-Path $apk)) { throw "debug APK not found: $apk" }
 $target = Join-Path $apkOutDir $ApkName
 Copy-Item $apk $target -Force

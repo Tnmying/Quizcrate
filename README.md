@@ -8,9 +8,11 @@
 
 项目文档提供中英文版本。应用界面和自制示例 PDF 目前为中文。
 
-## 下载 v0.4.0
+## 下载与安装
 
-**[下载安卓预览版 APK](https://github.com/Tnmying/Quizcrate/releases/download/v0.4.0/Quizcrate-0.4.0.apk)** · [GitHub 发布页](https://github.com/Tnmying/Quizcrate/releases/tag/v0.4.0) · [更新说明](docs/releases/0.4.0.md)
+**[在 GitHub Releases 下载安卓预览版](https://github.com/Tnmying/Quizcrate/releases)** · [v0.4.1 更新说明](docs/releases/0.4.1.md) · [v0.4.0 单包下载](https://github.com/Tnmying/Quizcrate/releases/download/v0.4.0/Quizcrate-0.4.0.apk)
+
+从 v0.4.1 起，在发布页的附件（Assets）中**只需下载一个 APK**。支持 `arm64-v8a` 的手机可选较小的 **ARM64 版**。不确定设备架构时选 **通用版（universal）**。两版功能相同。
 
 在安卓手机上下载并打开 APK，按系统提示安装。已安装正式签名版的用户，请先在「我的 → 备份与恢复」导出备份，再直接覆盖安装，**不要先卸载**。安装包内置离线识别模型，首次使用也无需下载模型。
 
@@ -76,9 +78,9 @@
 
 ## 从源码构建
 
-下载 [v0.4.0 对应源码](https://github.com/Tnmying/Quizcrate/archive/refs/tags/v0.4.0.zip)，或检出 `v0.4.0` 标签。需要旧版时请使用 [v0.3.0 源码快照](https://github.com/Tnmying/Quizcrate/archive/faa73d0b193d56c58e377edbe8b37770077d6b9a.zip)，旧标签指向更早的提交。
+请按安装版本下载或检出[对应标签的源码](https://github.com/Tnmying/Quizcrate/tags)。需要 v0.3.0 时请使用[该版源码快照](https://github.com/Tnmying/Quizcrate/archive/faa73d0b193d56c58e377edbe8b37770077d6b9a.zip)，旧标签指向更早的提交。
 
-v0.4.0 的内部版本号为 35。默认 Debug 包与正式版包名相同、签名不同，无法覆盖安装。请保留正式版，在独立测试设备或模拟器上试用。
+v0.4.1 的内部版本号为 36，v0.4.0 为 35。默认 Debug 包与正式版包名相同、签名不同，无法覆盖安装。请保留正式版，在独立测试设备或模拟器上试用。
 
 需要 **JDK 21**、Android SDK **platform 36 / build-tools 36.0.0**。项目附带 Gradle **8.13** wrapper，使用 AGP **8.13.2** 和 Kotlin **2.2.21**。首次构建需联网下载构建依赖和两份 PP-OCRv6 模型。Gradle 校验模型归档的 SHA-256 后将模型与字表打进 APK，手机端可直接离线使用。
 
@@ -94,7 +96,7 @@ $env:ANDROID_USER_HOME = Join-Path $PWD 'work/android-user-home'
 & ./android/gradlew.bat --project-dir ./android --no-daemon :app:testDebugUnitTest :app:assembleDebug
 ```
 
-生成文件：`android/app/build/outputs/apk/debug/app-debug.apk`。本机已有 `android/local.properties` 时应确保 SDK 路径与当前环境一致。更详细的项目内依赖配置、设备测试命令见 [Android 开发说明](android/README.md)。
+Debug 构建生成 `android/app/build/outputs/apk/debug/app-universal-debug.apk`。本机已有 `android/local.properties` 时应确保 SDK 路径与当前环境一致。依赖配置、双包构建与设备测试命令见 [Android 开发说明](android/README.md)。
 
 解析器的回归测试使用合成题目，可以单独运行。脚本需要 JDK，首次运行会下载并校验 PDFBox 依赖。
 

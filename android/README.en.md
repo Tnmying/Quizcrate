@@ -4,9 +4,9 @@
 
 Quizcrate uses Kotlin, Jetpack Compose, and Room. The application ID is `com.offlinequiz.app`; minimum Android version is 10 (API 29), with compileSdk/targetSdk 36.
 
-The [v0.4.0 release](https://github.com/Tnmying/Quizcrate/releases/tag/v0.4.0) includes the signed APK (version code 35). Compared with v0.3.0, it adds [document import and offline OCR](../docs/IMPORT_FORMATS.en.md), quick proofreading, custom practice, answer sheets and spaced review.
+[v0.4.1](../docs/releases/0.4.1.md#english) (version code 36) builds signed ARM64 and universal APKs. Both retain [document import and offline OCR](../docs/IMPORT_FORMATS.en.md), quick proofreading, custom practice, answer sheets and spaced review from v0.4.0.
 
-Room stays at schema 4. v0.4.0 reads backup formats 1–4 and writes format 2, 3 or 4 based on the data. v0.3.0 reads only formats 1 and 2 and has lower limits for text sources and session records. See [backup and restore](../docs/ARCHITECTURE.en.md#backup-and-restore).
+Room stays at schema 4. Both v0.4.0 and v0.4.1 read backup formats 1–4 and write format 2, 3 or 4 based on the data. v0.3.0 reads only formats 1 and 2 and has lower limits for text sources and session records. See [backup and restore](../docs/ARCHITECTURE.en.md#backup-and-restore).
 
 ## Build environment
 
@@ -28,13 +28,35 @@ $env:ANDROID_USER_HOME = Join-Path $PWD 'work/android-user-home'
 & ./android/gradlew.bat --project-dir ./android --no-daemon :app:testDebugUnitTest :app:assembleDebug
 ```
 
-The APK is written to `android/app/build/outputs/apk/debug/app-debug.apk`. An existing `android/local.properties` must point to the same SDK.
+Debug builds produce only `android/app/build/outputs/apk/debug/app-universal-debug.apk`. An existing `android/local.properties` must point to the same SDK.
 
 `tools/android-build.ps1` supports dependencies stored inside the project and copies the APK to `outputs/apk/`. Pass a new `-ApkName` explicitly to avoid overwriting an existing build.
 
-## Release builds and signing
+## Release APKs and local verification
 
-`tools/android-release.ps1` runs release unit tests, builds the APK, runs Lint, aligns the ZIP, signs it, and verifies the signature. It outputs an APK and SHA-256 file. JDK/SDK defaults point into the project's `work/` directory; override them with `-Jdk` and `-Sdk`.
+Release builds use R8 and resource shrinking. Both APKs include offline OCR. Install just one.
+
+| Locally signed APK | Device support |
+| --- | --- |
+| `Quizcrate-0.4.1-arm64-v8a.apk` | Smaller download for devices supporting `arm64-v8a` |
+| `Quizcrate-0.4.1-universal.apk` | Choose this if unsure. Supports `arm64-v8a`, `armeabi-v7a`, `x86` and `x86_64`. |
+
+You can verify the contents before signing. Use a trusted v0.4.0 universal APK as the baseline and adjust `-Baseline` to its location. Run from the repository root.
+
+```powershell
+& ./android/gradlew.bat --project-dir ./android :app:assembleRelease
+$apkDir = 'android/app/build/outputs/apk/release'
+powershell.exe -NoProfile -ExecutionPolicy Bypass -File tools/verify-apk-pair.ps1 `
+    -Arm64 "$apkDir/app-arm64-v8a-release-unsigned.apk" `
+    -Universal "$apkDir/app-universal-release-unsigned.apk" `
+    -Baseline 'outputs/releases/0.4.0/Quizcrate-0.4.0.apk'
+```
+
+The script compares DEX, manifest and resources across both variants. It checks native libraries, OCR models and labels, PDFBox assets and mascot artwork against the baseline. It also accepts signed APKs. Signature verification and on-device testing are separate steps.
+
+## Local signing and upgrades
+
+`tools/android-release.ps1` runs Release unit tests, builds both APKs and runs Lint. It aligns and signs both APKs, then checks package IDs, versions, ABIs and signing certificates. JDK/SDK defaults point into the project's `work/` directory. Override them with `-Jdk` and `-Sdk`.
 
 Prepare signing material first. Defaults are `quizcrate-release.p12` and `keystore-password.txt` in the ignored local `local-inputs/signing/` directory, with alias `quizcrate-release`. Override these with `-Keystore`, `-PasswordFile`, and `-KeyAlias`. Back up the private key and password securely; do not distribute them with source code or APKs.
 
@@ -42,9 +64,9 @@ Prepare signing material first. Defaults are `quizcrate-release.p12` and `keysto
 powershell.exe -NoProfile -ExecutionPolicy Bypass -File tools/android-release.ps1
 ```
 
-Use `-Online` to fetch missing Gradle/Maven check dependencies, or `-RerunTasks` for a forced rebuild. Outputs go to `outputs/releases/<version>/`. The script stops if the final APK already exists, avoiding an overwrite.
+Use `-Online` to fetch missing dependencies or `-RerunTasks` for a forced rebuild. After both APKs pass verification, the script copies them and their `.apk.sha256` files to `outputs/releases/0.4.1/`. It refuses to overwrite any existing APK or checksum at those paths. It never uploads or publishes builds. Keep `work/release-build-<timestamp>/mapping.txt` private for retracing crashes from this build.
 
-Old debug builds and the release APK use different signing certificates. Export a backup before switching installations. Future release updates must continue using the same release key and increasing internal version codes.
+To upgrade an official release, export a backup first. Install the compatible APK with the same release signature and a higher version code over the existing app. Do not uninstall first. Debug keys and newly generated keys cannot update an official build.
 
 ## Tests
 

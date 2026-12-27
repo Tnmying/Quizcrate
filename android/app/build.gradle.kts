@@ -1,3 +1,4 @@
+import com.android.build.api.variant.FilterConfiguration
 import org.gradle.api.tasks.Copy
 import org.gradle.api.tasks.compile.JavaCompile
 import org.jetbrains.kotlin.gradle.dsl.JvmTarget
@@ -61,16 +62,26 @@ android {
         applicationId = "com.offlinequiz.app"
         minSdk = 29
         targetSdk = 36
-        versionCode = 35
-        versionName = "0.4.0"
+        versionCode = 36
+        versionName = "0.4.1"
         testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
     }
 
     buildTypes {
         getByName("release") {
             isDebuggable = false
-            isMinifyEnabled = false
+            isMinifyEnabled = true
+            isShrinkResources = true
+            proguardFiles(getDefaultProguardFile("proguard-android-optimize.txt"), "proguard-rules.pro")
         }
+    }
+
+    // Keep every supported ABI in the universal APK, even when standalone outputs are disabled.
+    splits.abi {
+        isEnable = true
+        reset()
+        include("arm64-v8a", "armeabi-v7a", "x86", "x86_64")
+        isUniversalApk = true
     }
 
     buildFeatures {
@@ -98,8 +109,9 @@ android {
     }
 
     packaging {
-        // Compress native libraries in the universal APK. Android extracts the device's ABI at install time.
+        // Compress code and native libraries. Keep ONNX assets uncompressed for AssetManager.openFd.
         jniLibs.useLegacyPackaging = true
+        dex.useLegacyPackaging = true
         resources.excludes += setOf(
             "META-INF/DEPENDENCIES",
             "META-INF/LICENSE",
@@ -107,6 +119,15 @@ android {
             "META-INF/NOTICE",
             "META-INF/NOTICE.txt"
         )
+    }
+}
+
+androidComponents.onVariants { variant ->
+    variant.outputs.forEach { output ->
+        val abi = output.filters.singleOrNull { it.filterType == FilterConfiguration.FilterType.ABI }
+        if (abi != null && (variant.buildType != "release" || abi.identifier != "arm64-v8a")) {
+            output.enabled.set(false)
+        }
     }
 }
 

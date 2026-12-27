@@ -8,9 +8,11 @@ Requires **Android 10 (API 29) or later**. The app needs no account and requests
 
 The project documentation is available in Chinese and English. **The app interface and bundled sample PDF are currently in Chinese.** The documentation language switch does not change the app's language.
 
-## Download v0.4.0
+## Download and install
 
-**[Download the Android preview APK](https://github.com/Tnmying/Quizcrate/releases/download/v0.4.0/Quizcrate-0.4.0.apk)** · [GitHub release](https://github.com/Tnmying/Quizcrate/releases/tag/v0.4.0) · [Release notes](docs/releases/0.4.0.md#english)
+**[Download the Android preview from GitHub Releases](https://github.com/Tnmying/Quizcrate/releases)** · [v0.4.1 release notes](docs/releases/0.4.1.md#english) · [v0.4.0 single APK](https://github.com/Tnmying/Quizcrate/releases/download/v0.4.0/Quizcrate-0.4.0.apk)
+
+Starting with v0.4.1, download **one APK** from the release's Assets section. Choose the smaller **ARM64** build if your phone supports `arm64-v8a`. Choose **universal** if you're unsure. Both have the same features.
 
 Open the signed APK on your Android phone and follow the installation prompts. If you already use a signed release, export a backup under “我的 → 备份与恢复” and install over the existing app. **Do not uninstall first.** The APK includes the OCR models and works offline from first use.
 
@@ -76,9 +78,9 @@ The sample has seven questions, including one deliberately missing an answer to 
 
 ## Building from source
 
-Download the [v0.4.0 source archive](https://github.com/Tnmying/Quizcrate/archive/refs/tags/v0.4.0.zip) or check out the `v0.4.0` tag. For v0.3.0, use the [matching snapshot](https://github.com/Tnmying/Quizcrate/archive/faa73d0b193d56c58e377edbe8b37770077d6b9a.zip) because the older tag points to an earlier commit.
+Download or check out the [tag matching your installed version](https://github.com/Tnmying/Quizcrate/tags). For v0.3.0, use the [matching snapshot](https://github.com/Tnmying/Quizcrate/archive/faa73d0b193d56c58e377edbe8b37770077d6b9a.zip) because the older tag points to an earlier commit.
 
-v0.4.0 uses version code 35. The default debug build uses the same application ID and a different signing key, so it cannot replace the signed release. Keep the official app installed and use an emulator or a separate test device.
+v0.4.1 uses version code 36 and v0.4.0 uses 35. The default debug build uses the same application ID and a different signing key, so it cannot replace the signed release. Keep the official app installed and use an emulator or a separate test device.
 
 Requires **JDK 21**, Android SDK **platform 36 / build-tools 36.0.0**. The repository includes the Gradle **8.13** wrapper and uses AGP **8.13.2** and Kotlin **2.2.21**. The first build downloads the build dependencies and two PP-OCRv6 archives. Gradle verifies their SHA-256 digests and bundles the models and labels in the APK for offline use.
 
@@ -94,7 +96,7 @@ $env:ANDROID_USER_HOME = Join-Path $PWD 'work/android-user-home'
 & ./android/gradlew.bat --project-dir ./android --no-daemon :app:testDebugUnitTest :app:assembleDebug
 ```
 
-Output: `android/app/build/outputs/apk/debug/app-debug.apk`. If `android/local.properties` exists, make sure its SDK path matches your setup. More details and device-test commands are in the [Android development guide](android/README.en.md).
+The debug build produces `android/app/build/outputs/apk/debug/app-universal-debug.apk`. If `android/local.properties` exists, make sure its SDK path matches your setup. See the [Android development guide](android/README.en.md) for dependencies, release builds and device tests.
 
 The parser's regression tests use synthetic questions and can run on their own. The script downloads and verifies PDFBox dependencies on its first run:
 
